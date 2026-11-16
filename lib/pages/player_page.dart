@@ -18,6 +18,7 @@ import '../player/boot_watch.dart';
 import '../player/playback.dart';
 import '../player/playback_plan.dart';
 import '../player/display_caps.dart';
+import '../player/gif_export.dart';
 import '../player/subtitle_pick.dart';
 import '../subtitles/subtitles.dart';
 import '../subtitles/online_subtitle.dart';
@@ -25,6 +26,7 @@ import '../subtitles/subtitle_cache.dart';
 import '../ugreen_resource.dart';
 import '../routes.dart';
 import '../theme.dart';
+import '../widgets/gif_sheet.dart';
 import '../widgets/glass_sheet.dart';
 import '../widgets/glass_toast.dart';
 import '../widgets/liquid_press.dart';
@@ -2059,6 +2061,106 @@ class PlayerPageState extends State<PlayerPage>
     );
   }
 
+  // ---- v2.0.108：GIF 截取 ------------------------------------------------
+  /// 导出源优先用真实取流地址（协商后的 URL），其次用影片原始地址。
+  /// 本机路径只有确实存在时才用，避免把 Emby 服务器路径当成手机路径。
+  String _gifSource() {
+    final fp = widget.item.filePath;
+    if (fp.isNotEmpty) {
+      final file = File(fp);
+      if (file.existsSync()) return file.path;
+    }
+    return _currentUrl ?? widget.item.videoUrl ?? '';
+  }
+
+  Future<void> _openGifClipSheet() async {
+    final total = _totalSeconds;
+    if (total < 1) {
+      showToast(context, '片源尚未加载，暂时无法截取 GIF');
+      return;
+    }
+    final wasPlaying = _isPlaying;
+    if (wasPlaying) await _player?.pause();
+    try {
+      final range = await Navigator.of(context).push<GifClipRange>(
+        GlassPanelRoute<GifClipRange>(
+          builder: (_) => GifClipSheet(
+            totalDuration: total,
+            initialStart: _positionSeconds.clamp(0.0, math.max(0.0, total - 1)),
+            initialEnd: (_positionSeconds + 4).clamp(0.5, total),
+            onConfirm: (r) => Navigator.of(context).pop(r),
+          ),
+        ),
+      );
+      if (!mounted || range == null) return;
+      await _exportGif(range);
+    } catch (e) {
+      if (mounted) showToast(context, 'GIF 导出失败：$e');
+    } finally {
+      if (mounted && wasPlaying && !_demo && !_fallback) {
+        unawaited(_player?.play());
+      }
+      _resetHideTimer();
+    }
+  }
+
+  Future<void> _exportGif(GifClipRange range) async {
+    final source = _gifSource();
+    if (source.isEmpty) {
+      showToast(context, '没有可用的片源地址');
+      return;
+    }
+    final controller = GifExportController();
+    final request = GifExportRequest(
+      source: source,
+      range: range,
+      name: _exportMovieName(),
+      totalDuration: _totalSeconds,
+      // 只对同源服务器注入，避免把 token 带给第三方 CDN / strm 地址
+      headers: widget.state.server?.headersFor(source) ?? const <String, String>{},
+    );
+
+    final pushed = Completer<void>();
+    final route = GlassPanelRoute<void>(
+      builder: (_) {
+        if (!pushed.isCompleted) pushed.complete();
+        return GifProgressSheet(
+          controller: controller,
+          onCancel: () {
+            controller.cancel();
+            Navigator.of(context).maybePop();
+          },
+        );
+      },
+    );
+    final Future<GifExportResult?> exportFuture = controller
+        .export(request)
+        .then<GifExportResult?>((result) async {
+          await pushed.future;
+          if (mounted && route.isCurrent) Navigator.of(context).pop();
+          return result;
+        })
+        .catchError((Object e) async {
+          await pushed.future;
+          if (mounted && route.isCurrent) Navigator.of(context).pop();
+          return null;
+        });
+
+    await Navigator.of(context).push(route);
+    final result = await exportFuture;
+    if (!mounted) return;
+    if (result == null) {
+      if (!controller.isCancelled) showToast(context, 'GIF 导出失败');
+      return;
+    }
+    showToast(context, 'GIF 已保存到手机');
+    await Navigator.of(context).push<void>(
+      GlassPanelRoute<void>(
+        builder: (_) => GifResultSheet(result: result),
+      ),
+    );
+  }
+
   /// 删除本机缓存并立即撤下当前字幕，避免「删了却还在显示」。
   Future<void> _removeCachedSubtitle() async {
     await OnlineSubtitleCache.remove(widget.item.id);
@@ -3038,6 +3140,13 @@ class PlayerPageState extends State<PlayerPage>
                         ),
                         SizedBox(width: ui.chipGap),
                         _SpeedChip(label: _speedLabel, onTap: _pickSpeed),
+                        SizedBox(width: ui.chipGap),
+                        // v2.0.108：底部工具条新增 GIF 截取入口
+                        _Chip(
+                          label: 'GIF',
+                          icon: Icons.gif_box_outlined,
+                          onTap: _openGifClipSheet,
+                        ),
                         SizedBox(width: ui.chipGap),
                         _Chip(
                           label: _engine == PlaybackEngine.mpv

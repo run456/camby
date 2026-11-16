@@ -3814,3 +3814,38 @@ IPZZ-479，平板同日却是空。
 
 **真机待确认**：① 手机看一部→平板刷新「本月观看 / 看了什么」能看到；② 两端数字趋于一致；
 ③ 平板活动日志无权限时走「已看历史估算」仍两端一致；④ 服务器完全无数据时本机兜底不空窗。
+
+---
+
+## §118 发布 v2.0.108（播放器 GIF 截取：双手柄选段 + 调色板编码）
+
+**用户确认**：底部工具条加 chip、双手柄时间轴、网络流先缓存片段再编码、先验证 FFmpegKit 可用后再接主项目。
+
+**前置最小验证**（临时工程 `/tmp/gifverify`，未改主项目）：
+
+- `ffmpeg_kit_flutter_new` 默认依赖 `ffmpeg-kit-full-gpl`，改用 `ffmpeg_kit_flutter_new_video 2.5.8` / `com.antonkarpenko:ffmpeg-kit-video:2.2.3`，POM 明示 LGPL 3.0、不含 GPL 编解码器。
+- 验证工程 `flutter analyze` 无问题、`flutter test` 1/1、`flutter build apk --release --target-platform android-arm64` 成功。
+- AAR arm64 `libavfilter.so` 中确认 `testsrc / palettegen / paletteuse / bayer_scale / diff_mode`；同款两阶段命令在 ffmpeg CLI 上生成 `GIF89a 720x540`。
+
+**主项目改动**：
+
+| 项 | 内容 |
+|---|---|
+| 入口 | `player_page.dart` 底栏新增 `GIF` chip，点击暂停当前播放并打开选段面板 |
+| 选段 | `GifClipSheet` 双手柄 `RangeSlider`，0.5～8 秒，默认从当前位置起选 4 秒 |
+| 导出 | `GifExportController`：① FFmpegKit 把片段缓存成本地 MKV → ② `palettegen=max_colors=256` → ③ `paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`，720px / 25fps / `-loop 0` |
+| 网络流 | 复用 `_currentUrl` 与 `headersFor(source)`，仅同源注入 token；`-tls_verify 0` 兼容自签证书；头值去掉换行防注入；第三方 strm/CDN 不带 token |
+| 产物 | `getApplicationDocumentsDirectory()/Camby/GIF/<片名>_<毫秒>.gif`；成功预览、系统分享、复制路径；失败/取消清理临时片段 |
+| 版本 | `2.0.107+307` → `2.0.108+308`，同步 pubspec / kClientVersion / dlnaUserAgent / README / CHANGELOG / 测试守卫 |
+
+**验证**：
+
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning；257 infos 均为基线存量提示。
+- `flutter test`：**919 tests passed**（新增 `test/gif_export_test.dart` 8 例，并逐项同步存量版本守卫）。
+- `python3 tools/perf_audit.py`：未命中性能红线。
+- `flutter build apk --release --target-platform android-arm64` 成功。
+- APK：`/workspace/release/camby-2.0.108-release-arm64.apk`，63MB；`aapt` 校验 `versionCode=308 / versionName=2.0.108`。
+- APK 内确认 arm64 `libffmpegkit.so / libavfilter.so / libavcodec.so / libswscale.so`；`libavfilter.so` 含 `palettegen / paletteuse / bayer_scale / diff_mode / testsrc`。
+- APK `libapp.so` UTF-16LE 命中「截取 GIF / 正在生成 GIF / 最长 8 秒 / GIF 已生成 / 取消导出」。
+
+**真机待确认**：① 底栏 GIF chip 可见可点；② 双手柄选段不超过 8 秒；③ 本地文件与 Emby 网络流都能导出；④ 取消导出不残留临时文件；⑤ 分享/复制路径可用；⑥ 自签证书与 strm 鉴权头兼容。

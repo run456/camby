@@ -1,10 +1,24 @@
 # 更新日志（Changelog）
 
-> Camby 历次发版记录。当前最新版本：**v2.0.107 (307)**。
+> Camby 历次发版记录。当前最新版本：**v2.0.108 (308)**。
 > **2.x.x** 为 WorkBuddy 持续迭代线；**1.7.x** 为早期反编译重建与取证基线（重建取证过程见文末「源码重建说明」）。
 > 源码仓库：[github.com/run456/camby](https://github.com/run456/camby)
 
 ## 发版记录
+
+### v2.0.108 (308) 播放器新增 GIF 截取（双手柄选段 + 调色板编码）
+
+**用户确认的设计**：底部工具条加 GIF chip、双手柄时间轴选段、网络流先缓存片段再编码、先验证 FFmpegKit 可用后再接主项目。
+
+| 项 | 内容 |
+|---|---|
+| 入口 | 播放器底栏新增 `✂ GIF` chip，最多选 8 秒、最少 0.5 秒 |
+| 导出 | FFmpegKit 先把所选片段缓存为本地 MKV，再走 `palettegen + paletteuse` 两阶段编码，720px / 25fps / bayer dither |
+| 网络流 | 复用播放器 `_currentUrl` 与 `headersFor()`，只对同源地址注入 `X-Emby-Token`；自签证书走 `-tls_verify 0`；第三方 CDN/strm 不带 token |
+| 结果 | GIF 落到 App 文档目录 `Camby/GIF`，成功后可预览、系统分享、复制路径；导出中可取消 |
+| 依赖 | `ffmpeg_kit_flutter_new_video 2.5.8`（video AAR，LGPL-3.0），避免默认 full-gpl 包的 GPL 义务与体积 |
+
+**验证**：最小验证工程已确认 AAR 构建、arm64 原生库打包、`palettegen/paletteuse/testsrc` 滤镜存在且命令可生成 GIF；全量门禁与 APK 校验见 [VERIFICATION.md](./VERIFICATION.md) §118。
 
 ### v2.0.107 (307) 观影数据改为服务器为准，手机 / 平板自动统一
 
