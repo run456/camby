@@ -3849,3 +3849,43 @@ IPZZ-479，平板同日却是空。
 - APK `libapp.so` UTF-16LE 命中「截取 GIF / 正在生成 GIF / 最长 8 秒 / GIF 已生成 / 取消导出」。
 
 **真机待确认**：① 底栏 GIF chip 可见可点；② 双手柄选段不超过 8 秒；③ 本地文件与 Emby 网络流都能导出；④ 取消导出不残留临时文件；⑤ 分享/复制路径可用；⑥ 自签证书与 strm 鉴权头兼容。
+
+---
+
+## §119 修复 v2.0.109（GIF 导出本地 / 网络全失败）
+
+**用户反馈**：GIF 导出失败，本地视频和在线流两种都试过、都不行。
+
+**定位过程**：
+
+- 把 v2.0.108 的三段导出命令（缓存片段 → palettegen → paletteuse）在完整版 ffmpeg
+  上原样跑通，确认命令逻辑本身无误 → 问题不在滤镜参数。
+- 共性问题：`gif_export.dart` 用 `Directory.systemTemp.createTemp()` 建临时目录。
+  Android 上 `systemTemp` = `/data/local/tmp`，普通 App 无写权限，`createTemp`
+  在导出第一步就抛 `FileSystemException` → **本地与网络全军覆没**，且异常被
+  `catchError` 吞掉，UI 只显示「GIF 导出失败」看不到原因。
+- 网络专属：解包 APK 内 `ffmpeg-kit-video 2.2.3` 的 `libavformat.so`，编译参数含
+  `--disable-openssl`，且存在 `https or dtls protocol not found, recompile FFmpeg with
+  openssl, gnutls or securetransport enabled.` → https 取流直接失败。
+- 查证 pub.dev：`ffmpeg_kit_flutter_new_full 2.5.8` 同为 LGPL-3.0、不含 GPL 组件，
+  但含 gnutls（https 可用）与全部视频库、`palettegen/paletteuse` 完整保留。
+
+**修复**：
+
+| 项 | v2.0.108 | v2.0.109 |
+|---|---|---|
+| 临时目录 | `Directory.systemTemp`（Android 无写权限） | `getTemporaryDirectory()`（App 私有 cache，可读写） |
+| FFmpegKit | `ffmpeg_kit_flutter_new_video`（`--disable-openssl`，无 TLS） | `ffmpeg_kit_flutter_new_full`（LGPL、含 gnutls，支持 https） |
+| 版本号 | `2.0.108+308` | `2.0.109+309` |
+
+**验证**：
+
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning；257 infos 均为基线存量提示。
+- `flutter test`：**920 passed**；新增 `临时目录用 App 私有 cache，不再用 systemTemp`
+  守卫，并把依赖守卫改为 full 变体。
+  - 备注：`light_theme_golden_test.dart 浅色·首页` 在本机偶发 77% 字形渲染 diff，
+    系测试环境字体快照差异（首页源码未改、golden 文件未改），与本次改动无关。
+- `flutter build apk --release --target-platform android-arm64` 成功（需 `ANDROID_HOME=/opt/android-sdk`）。
+- APK / aapt 校验见本节构建结果。
+
+**真机待确认**：本地与 Emby 网络流（含 https）均能导出；产物可预览 / 分享 / 复制路径。

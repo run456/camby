@@ -2,20 +2,29 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:ffmpeg_kit_flutter_new_video/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new_video/ffmpeg_session.dart';
-import 'package:ffmpeg_kit_flutter_new_video/log.dart';
-import 'package:ffmpeg_kit_flutter_new_video/return_code.dart';
-import 'package:ffmpeg_kit_flutter_new_video/statistics.dart';
+import 'package:ffmpeg_kit_flutter_new_full/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_full/ffmpeg_session.dart';
+import 'package:ffmpeg_kit_flutter_new_full/log.dart';
+import 'package:ffmpeg_kit_flutter_new_full/return_code.dart';
+import 'package:ffmpeg_kit_flutter_new_full/statistics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// v2.0.108：GIF 截取导出。
+/// v2.0.109：GIF 截取导出（修复 v2.0.108 首版导出失败）。
 ///
-/// 技术路线与验证工程一致：
-///  1. 用 FFmpegKit 先把所选片段**缓存成本地 MKV**（网络流带同源鉴权头 + 跳过证书校验）；
+/// 技术路线：
+///  1. FFmpegKit 先把所选片段**缓存成本地 MKV**（网络流带同源鉴权头 +
+///     `-tls_verify 0` 放行自签证书）；
 ///  2. 再走 `palettegen + paletteuse` 两阶段编码，避免偏色和色带；
 ///  3. 产物落到 App 文档目录，播放页负责「已保存 / 分享 / 复制路径」。
+///
+/// v2.0.109 两处关键修复（v2.0.108 无论本地/网络都失败的直接原因）：
+///  * 临时目录由 `Directory.systemTemp`（Android=/data/local/tmp，普通 App
+///    无写权限）改为 `getTemporaryDirectory()`（App 私有 cache）——
+///    原先 `createTemp` 一上来就抛异常，本地与网络导出全军覆没；
+///  * FFmpegKit 由不含 TLS 的 `video` 变体（`--disable-openssl`，https 取流
+///    直接 `Protocol not found`）换成同为 LGPL 的 `full` 变体（含 gnutls），
+///    网络流 https 取流恢复可用。
 class GifClipRange {
   const GifClipRange(this.start, this.end);
 
@@ -99,7 +108,11 @@ class GifExportController {
       end: request.range.end,
       durationHint: request.totalDuration,
     );
-    final dir = await Directory.systemTemp.createTemp('camby_gif_');
+    // v2.0.109：绝不能用 Directory.systemTemp —— Android 上它指向
+    // /data/local/tmp，普通 App 没有写权限，createTemp 会直接抛异常，
+    // 导致本地/网络所有 GIF 导出在第一阶段就失败。改用 App 私有 cache。
+    final tmpRoot = await getTemporaryDirectory();
+    final dir = await tmpRoot.createTemp('camby_gif_');
     final segment = '${dir.path}${Platform.pathSeparator}clip.mkv';
     final palette = '${dir.path}${Platform.pathSeparator}palette.png';
     final outDir = await gifOutputDirectory();
@@ -304,7 +317,7 @@ List<String> buildCacheSegmentArguments({
   final args = <String>['-hide_banner', '-loglevel', 'error'];
   if (headers != null) {
     args
-      ..addAll(['-user_agent', 'Camby/2.0.108'])
+      ..addAll(['-user_agent', 'Camby/2.0.109'])
       ..addAll(['-headers', headers])
       // 绿联 / 家用 NAS 常用自签证书，取流时按项目既有策略跳过校验
       ..addAll(['-tls_verify', '0']);

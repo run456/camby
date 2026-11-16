@@ -95,14 +95,24 @@ void main() {
     });
   });
 
-  group('v2.0.108 源码守卫', () {
-    test('版本与依赖锁定为 LGPL video 变体', () {
+  group('v2.0.109 源码守卫', () {
+    test('版本与依赖锁定为 LGPL full 变体（含 gnutls 支持 https）', () {
       final pubspec = src('pubspec.yaml');
-      expect(pubspec.contains('version: 2.0.108+308'), isTrue);
-      expect(pubspec.contains('ffmpeg_kit_flutter_new_video: 2.5.8'), isTrue);
+      expect(pubspec.contains('version: 2.0.109+309'), isTrue);
+      expect(pubspec.contains('ffmpeg_kit_flutter_new_full: 2.5.8'), isTrue);
+      expect(pubspec.contains('ffmpeg_kit_flutter_new_video:'), isFalse,
+          reason: 'video 变体 --disable-openssl，https 取流会失败');
       expect(pubspec.contains('ffmpeg_kit_flutter_new:'), isFalse,
           reason: '默认 full-gpl 包不能进主项目');
-      expect(kClientVersion, '2.0.108');
+      expect(kClientVersion, '2.0.109');
+    });
+
+    test('v2.0.109 修复：临时目录用 App 私有 cache，不再用 systemTemp', () {
+      final srcFile = src('lib/player/gif_export.dart');
+      expect(srcFile.contains('getTemporaryDirectory()'), isTrue,
+          reason: 'Android systemTemp=/data/local/tmp 无写权限，必须改 App 私有 cache');
+      expect(srcFile.contains('Directory.systemTemp.createTemp'), isFalse,
+          reason: '绝不能再用系统临时目录');
     });
 
     test('播放器接线：底部 chip → 选段 → 导出 → 进度 → 结果', () {

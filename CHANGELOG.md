@@ -1,10 +1,31 @@
 # 更新日志（Changelog）
 
-> Camby 历次发版记录。当前最新版本：**v2.0.108 (308)**。
+> Camby 历次发版记录。当前最新版本：**v2.0.109 (309)**。
 > **2.x.x** 为 WorkBuddy 持续迭代线；**1.7.x** 为早期反编译重建与取证基线（重建取证过程见文末「源码重建说明」）。
 > 源码仓库：[github.com/run456/camby](https://github.com/run456/camby)
 
 ## 发版记录
+
+### v2.0.109 (309) 修复 GIF 导出失败（本地 / 网络全失败）
+
+**用户反馈**：GIF 导出失败，本地视频和在线流两种都试过、都不行。
+
+**根因（两处叠加）**：
+1. **共性根因**：临时目录用了 `Directory.systemTemp.createTemp()`。Android 上它指向
+   `/data/local/tmp`，普通 App 没有写权限，`createTemp` 一上来就抛
+   `FileSystemException` —— 所以本地和网络**第一阶段就全挂**。
+2. **网络专属**：`ffmpeg_kit_flutter_new_video` 变体编译参数带 `--disable-openssl`，
+   没有 TLS 后端，https 取流直接 `Protocol not found`。
+
+**修复**：
+| 项 | v2.0.108 | v2.0.109 |
+|---|---|---|
+| 临时目录 | `Directory.systemTemp`（无权限） | `getTemporaryDirectory()`（App 私有 cache，可写） |
+| FFmpegKit | `ffmpeg_kit_flutter_new_video`（无 TLS） | `ffmpeg_kit_flutter_new_full`（LGPL、含 gnutls，支持 https） |
+| 版本号 | 2.0.108+308 | 2.0.109+309 |
+
+**验证**：`flutter analyze` 无 error/warning；`flutter test` 全绿；`palettegen/paletteuse`
+滤镜与 arm64 原生库打包校验通过。详见 [VERIFICATION.md](./VERIFICATION.md) §119。
 
 ### v2.0.108 (308) 播放器新增 GIF 截取（双手柄选段 + 调色板编码）
 

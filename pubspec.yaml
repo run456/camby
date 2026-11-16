@@ -1,7 +1,7 @@
 name: camby
 description: "Camby · Android 端 Emby 播放器（Yamby 的能力 + EplayerX 的页面 + 数据总结）"
 publish_to: 'none'
-version: 2.0.108+308
+version: 2.0.109+309
 
 environment:
   sdk: ^3.13.0
@@ -31,8 +31,9 @@ dependencies:
   package_info_plus: ^10.2.2
   wakelock_plus: ^1.8.2
   url_launcher: ^6.3.0
-  # v2.0.108：GIF 截取。video 变体为 LGPL，避免 full-gpl 的 GPL 义务与体积
-  ffmpeg_kit_flutter_new_video: 2.5.8
+  # v2.0.109：GIF 截取。full 变体同为 LGPL（不含 GPL 编解码器），但含 gnutls，
+  # 网络流 https 才能取流；v2.0.108 用的 video 变体 --disable-openssl，https 直接失败。
+  ffmpeg_kit_flutter_new_full: 2.5.8
 
 dev_dependencies:
   flutter_test:

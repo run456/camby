@@ -145,11 +145,11 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.1.2"
-  ffmpeg_kit_flutter_new_video:
+  ffmpeg_kit_flutter_new_full:
     dependency: "direct main"
     description:
-      name: ffmpeg_kit_flutter_new_video
-      sha256: d8be57cc659e41a0512449c15ace466833d3423f1cb38f659eadcb2f17ea596b
+      name: ffmpeg_kit_flutter_new_full
+      sha256: "7bc0ef7d8fe3ad3d32904f1d7a58b52518711f5354a8211bd4e941df1ffd0917"
       url: "https://pub.dev"
     source: hosted
     version: "2.5.8"
