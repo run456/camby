@@ -1,10 +1,29 @@
 # 更新日志（Changelog）
 
-> Camby 历次发版记录。当前最新版本：**v2.0.110 (310)**。
+> Camby 历次发版记录。当前最新版本：**v2.0.111 (311)**。
 > **2.x.x** 为 WorkBuddy 持续迭代线；**1.7.x** 为早期反编译重建与取证基线（重建取证过程见文末「源码重建说明」）。
 > 源码仓库：[github.com/run456/camby](https://github.com/run456/camby)
 
 ## 发版记录
+
+### v2.0.111 (311) GIF/字幕存公共下载目录 + 选段 UI 重做 + 结果弹窗缩小
+
+**用户反馈**：① GIF 虽能导出但落在 App 私有 `/data/...`，文件管理器访问不了，要求存到公共
+`Download/Camby`，字幕导出也一起放;② GIF 成功弹窗预览图太大;③ 双手柄选段在平板上难点。
+
+**三项改动**：
+| 项 | v2.0.110 | v2.0.111 |
+|---|---|---|
+| GIF / 字幕保存位置 | App 私有 `/data/...` 或 `Android/data/...` | 公共 `Download/Camby`（MediaStore.Downloads，免存储权限、不弹授权框），失败自动降级到 App 可写目录 |
+| 选段 UI | 双手柄 RangeSlider | 单滑块选起点 + 2/4/6/8 秒时长芯片 + ±0.5s 微调 |
+| 成功弹窗 | 预览图 `maxHeight 260` | `maxHeight 150` + 弹窗收窄到 420，整体更紧凑 |
+
+**实现要点**：新增 `PublicDownloads.kt`（`cn.camby.camby/storage` channel，API 29+ MediaStore
+两段式写入，只传路径不传字节）与 Dart `lib/storage/public_downloads.dart`（统一封装，异常一律
+fallback 不崩）；GIF 结果新增 `previewPath` 走 cache 文件预览/分享，绕开 Android 11+ 无法用
+`File` 读公共路径的限制；API 28 及更早不申请权限，直接降级。
+
+详见 [VERIFICATION.md](./VERIFICATION.md) §121。
 
 ### v2.0.110 (310) GIF 导出失败时可见详细原因并落盘日志
 

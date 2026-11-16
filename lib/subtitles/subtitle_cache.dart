@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../storage/public_downloads.dart';
 import 'online_subtitle.dart';
 
 /// 一条保存在本机的在线字幕。
@@ -139,11 +140,12 @@ abstract final class OnlineSubtitleCache {
     }
   }
 
-  /// 把字幕写成用户可见的 .srt/.ass 文件，返回绝对路径。
+  /// 把字幕写成用户可见的 .srt/.ass 文件，返回展示给用户的路径。
   ///
-  /// Android 上 `getExternalStorageDirectory()` 是 `/storage/emulated/0/Android/
-  /// data/<包名>/files`，属于 App 私有外部目录，**不需要申请存储权限**，
-  /// 文件管理器也能看到。拿不到时回退到应用文档目录。
+  /// v2.0.111：与 GIF 一致，先写到 App cache，再经 MediaStore 保存到公共
+  /// `Download/Camby`（免存储权限、文件管理器可见）。原生不可用 / Android 9
+  /// 及更早 / 写入失败时降级到 App 外部私有目录，再失败回退应用文档目录 ——
+  /// 全程 try/catch，任何异常都不让导出功能崩。
   static Future<String> export(String itemId, {required String movieName}) async {
     final cached = await load(itemId);
     if (cached == null) throw StateError('没有可导出的本机字幕');
@@ -153,21 +155,45 @@ abstract final class OnlineSubtitleCache {
     final name = movieName.trim().isNotEmpty
         ? movieName
         : (cached.title.trim().isNotEmpty ? cached.title : 'subtitle');
-    // 非 Android 平台 getExternalStorageDirectory() 会直接抛异常（而非返回
-    // null），用 try/catch 兜住并回退到应用文档目录，保证导出在所有平台都能跑。
-    Directory base;
+    final fileName = exportFileName(name, cached.language, cached.format);
+
     try {
-      base = (await getExternalStorageDirectory()) ??
-          (await getApplicationDocumentsDirectory());
+      // 先写 cache 临时文件，再把路径交给原生层流式 copy 到公共目录。
+      final tmp = await getTemporaryDirectory();
+      final cacheFile = File('${tmp.path}${Platform.pathSeparator}$fileName');
+      await cacheFile.writeAsString(cached.text, encoding: utf8, flush: true);
+      final saved = await saveToPublicDownloads(
+        cacheFilePath: cacheFile.path,
+        displayName: fileName,
+        mimeType: 'text/plain',
+      );
+      if (saved.ok && saved.displayPath.isNotEmpty) {
+        return saved.displayPath;
+      }
+      // 降级：写到 App 外部私有目录（文件管理器可见、免权限）。
+      try {
+        final external = await getExternalStorageDirectory();
+        if (external != null) return await _writeFallback(external, fileName, cached.text);
+      } catch (_) {
+      }
+      final docs = await getApplicationDocumentsDirectory();
+      return await _writeFallback(docs, fileName, cached.text);
     } catch (_) {
-      base = await getApplicationDocumentsDirectory();
+      // 最后兜底：即便公共目录与外部目录都不可用，仍写到应用文档目录。
+      final docs = await getApplicationDocumentsDirectory();
+      return await _writeFallback(docs, fileName, cached.text);
     }
-    final dir = Directory('${base.path}/$exportDirName');
+  }
+
+  static Future<String> _writeFallback(
+    Directory base,
+    String fileName,
+    String text,
+  ) async {
+    final dir = Directory('${base.path}${Platform.pathSeparator}$exportDirName');
     if (!await dir.exists()) await dir.create(recursive: true);
-    final file = File(
-      '${dir.path}/${exportFileName(name, cached.language, cached.format)}',
-    );
-    await file.writeAsString(cached.text, encoding: utf8, flush: true);
+    final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+    await file.writeAsString(text, encoding: utf8, flush: true);
     return file.path;
   }
 }

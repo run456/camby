@@ -300,15 +300,15 @@ void main() {
   });
 
   test('版本与文档同步到 v2.0.107', () {
-    expect(src('pubspec.yaml').contains('version: 2.0.110+310'), isTrue);
-    expect(src('README.md').contains('v2.0.110 (310)'), isTrue);
-    expect(src('CHANGELOG.md').contains('v2.0.110 (310)'), isTrue);
+    expect(src('pubspec.yaml').contains('version: 2.0.111+311'), isTrue);
+    expect(src('README.md').contains('v2.0.111 (311)'), isTrue);
+    expect(src('CHANGELOG.md').contains('v2.0.111 (311)'), isTrue);
     expect(
-      src('lib/models.dart').contains("kClientVersion = '2.0.110'"),
+      src('lib/models.dart').contains("kClientVersion = '2.0.111'"),
       isTrue,
     );
     expect(
-      src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.110 "),
+      src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.111 "),
       isTrue,
     );
     expect(src('VERIFICATION.md').contains('§113 发布 v2.0.103'), isTrue);

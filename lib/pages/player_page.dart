@@ -1995,7 +1995,12 @@ class PlayerPageState extends State<PlayerPage>
       );
       final cached = await OnlineSubtitleCache.load(widget.item.id);
       if (!context.mounted || cached == null) return;
-      showToast(context, '字幕已保存到手机');
+      showToast(
+        context,
+        path.contains('/Download/Camby/')
+            ? '字幕已保存到 Download/Camby'
+            : '字幕已保存到手机',
+      );
       await _showExportSheet(path, cached);
     } catch (e) {
       if (context.mounted) showToast(context, '导出失败：$e');

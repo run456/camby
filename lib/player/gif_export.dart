@@ -10,7 +10,9 @@ import 'package:ffmpeg_kit_flutter_new_full/statistics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// v2.0.110：GIF 截取导出（修复 v2.0.109 失败详情不可见 + 日志落盘）。
+import '../storage/public_downloads.dart';
+
+/// v2.0.111：GIF 截取导出（修复 v2.0.109 失败详情不可见 + 日志落盘）。
 ///
 /// 技术路线：
 ///  1. FFmpegKit 先把所选片段**缓存成本地 MKV**（网络流带同源鉴权头 +
@@ -67,11 +69,27 @@ class GifExportResult {
     required this.path,
     required this.bytes,
     required this.duration,
+    this.previewPath = '',
+    this.isPublic = false,
+    this.publicUri,
   });
 
+  /// 展示 / 复制给用户的路径：成功落公共目录时为
+  /// `/storage/emulated/0/Download/Camby/xxx.gif`，降级时为实际可读路径。
   final String path;
+
   final int bytes;
   final double duration;
+
+  /// cache 里的实际文件，供 `Image.file` 预览与 `XFile` 分享使用。
+  /// Android 11+ 无法用 `File(公共路径)` 直接读取，预览/分享一律走这里。
+  final String previewPath;
+
+  /// 是否成功写入公共 Download/Camby（false 表示走了降级路径）。
+  final bool isPublic;
+
+  /// MediaStore content uri，仅记录。
+  final String? publicUri;
 }
 
 class GifExportCanceled implements Exception {
@@ -133,6 +151,31 @@ class GifExportController {
     }
   }
 
+  /// v2.0.111：公共目录写入失败时的降级——复制 cache 文件到 App 外部私有
+  /// 可写目录（文件管理器可见、免权限）。再失败就返回原 cache 路径，
+  /// 保证结果面板始终有可预览 / 分享的文件，功能不崩。
+  Future<String> _saveGifFallback(String cachePath, String fileName) async {
+    try {
+      Directory base;
+      try {
+        base = await getExternalStorageDirectory() ??
+            await getApplicationDocumentsDirectory();
+      } catch (_) {
+        base = await getApplicationDocumentsDirectory();
+      }
+      final dir = Directory(
+        '${base.path}${Platform.pathSeparator}Camby'
+        '${Platform.pathSeparator}GIF',
+      );
+      if (!dir.existsSync()) await dir.create(recursive: true);
+      final target = '${dir.path}${Platform.pathSeparator}$fileName';
+      await File(cachePath).copy(target);
+      return target;
+    } catch (_) {
+      return cachePath;
+    }
+  }
+
   bool get isCancelled => _cancelled;
 
   void cancel() {
@@ -156,10 +199,18 @@ class GifExportController {
     final dir = await tmpRoot.createTemp('camby_gif_');
     final segment = '${dir.path}${Platform.pathSeparator}clip.mkv';
     final palette = '${dir.path}${Platform.pathSeparator}palette.png';
-    final outDir = await gifOutputDirectory();
     final fileName = '${sanitizeGifName(request.name)}_'
         '${DateTime.now().millisecondsSinceEpoch}.gif';
-    final output = '${outDir.path}${Platform.pathSeparator}$fileName';
+    // v2.0.111：GIF 先输出到一个**独立的持久 cache 文件**——它不在下面
+    // finally 会删除的 `camby_gif_` 临时目录内，导出完成后还要留给结果面板
+    // 做 Image.file 预览与 XFile 分享（Android 11+ 无法用 File 读公共路径）。
+    final exportDir = Directory(
+      '${tmpRoot.path}${Platform.pathSeparator}camby_gif_exports',
+    );
+    if (!exportDir.existsSync()) {
+      await exportDir.create(recursive: true);
+    }
+    final output = '${exportDir.path}${Platform.pathSeparator}$fileName';
     final network = isRemoteSource(request.source);
     final headers = network ? buildFfmpegHeaders(request.headers) : null;
 
@@ -214,11 +265,38 @@ class GifExportController {
       if (head != 0x47) {
         throw const GifExportException('GIF 文件头异常');
       }
-      _set(1, '完成', '已保存到手机');
+      final bytes = file.lengthSync();
+
+      // v2.0.111：写公共 Download/Camby（免权限）。失败则降级到 App 外部
+      // 可写目录，保证功能不崩；无论哪种，预览/分享都走 cache 的 output。
+      _set(0.99, '保存文件', '写入 Download/Camby');
+      final saved = await saveToPublicDownloads(
+        cacheFilePath: output,
+        displayName: fileName,
+        mimeType: 'image/gif',
+      );
+      String displayPath;
+      bool isPublic;
+      String? publicUri;
+      if (saved.ok && saved.displayPath.isNotEmpty) {
+        displayPath = saved.displayPath;
+        isPublic = true;
+        publicUri = saved.uri;
+      } else {
+        final fallback = await _saveGifFallback(output, fileName);
+        displayPath = fallback;
+        isPublic = false;
+      }
+      _logLine('[保存] ${isPublic ? "公共目录" : "降级目录"}：$displayPath');
+
+      _set(1, '完成', isPublic ? '已保存到 Download/Camby' : '已保存到手机');
       return GifExportResult(
-        path: output,
-        bytes: file.lengthSync(),
+        path: displayPath,
+        bytes: bytes,
         duration: range.duration,
+        previewPath: output,
+        isPublic: isPublic,
+        publicUri: publicUri,
       );
     } on GifExportCanceled {
       _safeSet(() {
@@ -366,7 +444,7 @@ List<String> buildCacheSegmentArguments({
   final args = <String>['-hide_banner', '-loglevel', 'error'];
   if (headers != null) {
     args
-      ..addAll(['-user_agent', 'Camby/2.0.110'])
+      ..addAll(['-user_agent', 'Camby/2.0.111'])
       ..addAll(['-headers', headers])
       // 绿联 / 家用 NAS 常用自签证书，取流时按项目既有策略跳过校验
       ..addAll(['-tls_verify', '0']);

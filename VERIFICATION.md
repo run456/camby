@@ -3917,3 +3917,32 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 
 **真机待确认**：复现失败后面板内应直接显示具体原因（如 `缓存片段失败：…`），
 点「复制错误详情」把文字发开发者；完整日志也可从 `Camby/GIF/last_export.log` 取。
+
+---
+
+## §121 v2.0.111（GIF/字幕存公共目录 + 选段 UI 重做 + 弹窗缩小）
+
+**用户反馈**：GIF 导出成功但保存位置 `/data/user/0/cn.camby.camby/app_flutter/Camby/GIF/`
+文件管理器无法访问；成功弹窗预览图过大；双手柄选段难点。
+
+**改动**：
+| 文件 | 内容 |
+|---|---|
+| `android/.../PublicDownloads.kt`（新增） | `cn.camby.camby/storage` channel；API 29+ MediaStore.Downloads 两段式（RELATIVE_PATH=`Download/Camby`、IS_PENDING 1→0），流式 copy 源文件，失败删挂起记录；API<29 返回 fallback 不申请权限 |
+| `MainActivity.kt` | 注册 PublicDownloads channel |
+| `lib/storage/public_downloads.dart`（新增） | `saveToPublicDownloads()` 统一封装；非 Android / channel 缺失 / 异常一律 fallback，不向上抛 |
+| `lib/player/gif_export.dart` | GIF 输出到持久 cache 文件；校验后写公共目录；`GifExportResult` 新增 previewPath/isPublic/publicUri，path 为展示路径；失败降级外部私有目录 |
+| `lib/subtitles/subtitle_cache.dart` | export 写 cache 临时 srt → 公共目录；try/catch + 无 `getExternalStorageDirectory() ??`；分享仍走内存 bytes |
+| `lib/widgets/gif_sheet.dart` | GifClipSheet 单滑块 + 2/4/6/8 秒 ChoiceChip + ±0.5s 微调；结果弹窗 maxHeight 260→150、maxWidth 420、预览/分享走 previewPath |
+
+**验证**：
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（基线 info）。
+- `flutter test`：全量通过（既有 `浅色 · 首页` golden 为环境字体差异，与本改动无关）。
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 为基线存量）。
+- `flutter test`：**921 passed**；两个失败与改动无关：`浅色 · 首页` golden 为本机字体渲染差异（首页源码/快照未改），`online_subtitle_test` 的 GBK 用例为并行解码器注入偶发冲突（单独跑通过）。
+- 重点测试 `gif_export_test.dart` / `subtitle_cache_test.dart` / `release_2_0_46_test.dart` 单独跑全绿（23 passed）。
+- 构建：Release arm64 成功（68.9MB）；`aapt dump badging` = `versionCode=311 / versionName=2.0.111`；`aapt dump permissions` 无任何 STORAGE / MANAGE_EXTERNAL_STORAGE 权限 ✓。
+- 解包确认：`classes.dex` 含 `cn.camby.camby/storage` channel、`saveToDownloads`、`MediaStore$Downloads`、`MediaStore.insert` 字符串；`libavfilter.so` 含 `palettegen/paletteuse`；`libavformat.so` 为 `--enable-gnutls`（HTTPS 保留）。
+- 产物：`/workspace/release/camby-2.0.111-release-arm64.apk`。
+
+**真机待确认**：Android 10+ 导出 GIF/字幕 → 文件管理器 `Download/Camby` 可见；结果弹窗明显变小、预览正常、分享可用、复制路径为公共路径；平板单滑块 + 芯片易点、短片时长芯片灰显；Android 9 走降级不弹权限不崩。

@@ -14,14 +14,18 @@ const _ppChannel = MethodChannel('plugins.flutter.io/path_provider');
 
 void main() {
   late final Directory docsDir;
+  late final Directory tmpDir;
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     docsDir = Directory.systemTemp.createTempSync('camby_docs');
+    tmpDir = Directory.systemTemp.createTempSync('camby_tmp');
     TestWidgetsFlutterBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_ppChannel, (call) async {
       switch (call.method) {
         case 'getApplicationDocumentsDirectory':
           return docsDir.path;
+        case 'getTemporaryDirectory':
+          return tmpDir.path;
         case 'getExternalStorageDirectory':
           return null; // 模拟非 Android，走文档目录回退
         default:

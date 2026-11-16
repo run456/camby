@@ -45,6 +45,8 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+        // v2.0.111：GIF / 字幕导出写公共 Download/Camby（MediaStore，免存储权限）
+        PublicDownloads.register(flutterEngine.dartExecutor.binaryMessenger, applicationContext)
     }
 
     /**

@@ -13,7 +13,8 @@ String _fmtClip(double seconds) {
   return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 }
 
-/// 双手柄 GIF 选段时间轴。最长 8 秒，最短 0.5 秒。
+/// GIF 选段面板：单滑块选起点 + 时长芯片（2/4/6/8 秒），避免双手柄难点。
+/// 最长 8 秒，最短 0.5 秒。
 class GifClipSheet extends StatefulWidget {
   const GifClipSheet({
     super.key,
@@ -33,7 +34,17 @@ class GifClipSheet extends StatefulWidget {
 }
 
 class _GifClipSheetState extends State<GifClipSheet> {
-  late RangeValues _values;
+  // 守卫常量：最长 8 秒 / 微调步进（同时作为最短 0.5 秒）。
+  static const maxLen = 8.0;
+  static const minLen = 0.5;
+  static const List<double> _durations = <double>[2, 4, 6, 8];
+
+  late double _start;
+  late double _duration;
+
+  double get _total => widget.totalDuration > 0 ? widget.totalDuration : maxLen;
+  double get _end => _start + _duration;
+  double get _maxStart => (_total - _duration).clamp(0.0, maxLen).toDouble();
 
   @override
   void initState() {
@@ -43,36 +54,59 @@ class _GifClipSheetState extends State<GifClipSheet> {
       end: widget.initialEnd,
       durationHint: widget.totalDuration,
     );
-    _values = RangeValues(normalized.start, normalized.end);
+    // 时长芯片只提供 2/4/6/8 秒，选最接近初始选段、且不超过片长的一档。
+    final wanted = normalized.duration;
+    double best = _durations.first;
+    for (final d in _durations) {
+      if (d <= _total && (wanted - d).abs() < (wanted - best).abs()) best = d;
+    }
+    if (best > _total) {
+      // 片长不足 2 秒（极短片）：用规整后的实际时长，芯片区禁用。
+      _duration = normalized.duration.clamp(minLen, _total).toDouble();
+    } else {
+      _duration = best;
+    }
+    _start = normalized.start.clamp(0.0, _maxStart).toDouble();
   }
 
-  void _onChanged(RangeValues next) {
-    const maxLen = 8.0;
-    const minLen = 0.5;
-    var start = next.start;
-    var end = next.end;
-    if (end - start > maxLen) {
-      final movedStart = (start - _values.start).abs();
-      final movedEnd = (end - _values.end).abs();
-      if (movedStart >= movedEnd) {
-        start = end - maxLen;
-      } else {
-        end = start + maxLen;
-      }
-    }
-    if (end - start < minLen) {
-      if (start < _values.start) {
-        end = start + minLen;
-      } else {
-        start = end - minLen;
-      }
-    }
-    setState(() => _values = RangeValues(start, end));
+  void _setStart(double value) {
+    setState(() => _start = value.clamp(0.0, _maxStart).toDouble());
+  }
+
+  void _setDuration(double value) {
+    setState(() {
+      _duration = value;
+      _start = _start.clamp(0.0, _maxStart).toDouble();
+    });
+  }
+
+  Widget _durationChip(double seconds) {
+    final enabled = seconds <= _total;
+    return ChoiceChip(
+      label: Text('${seconds.toInt()}秒'),
+      selected: (_duration - seconds).abs() < 0.01,
+      onSelected: enabled ? (_) => _setDuration(seconds) : null,
+      showCheckmark: false,
+      selectedColor: AppColors.accent.withValues(alpha: 0.22),
+      backgroundColor: AppColors.w.withValues(alpha: 0.06),
+      disabledColor: AppColors.w.withValues(alpha: 0.03),
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: enabled ? Colors.white : AppColors.w.withValues(alpha: 0.35),
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: AppColors.w.withValues(alpha: 0.16),
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final duration = _values.end - _values.start;
     return AppSheet(
       title: '截取 GIF',
       compact: true,
@@ -80,7 +114,7 @@ class _GifClipSheetState extends State<GifClipSheet> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 2),
           child: Text(
-            '拖动双手柄选择片段，最长 8 秒',
+            '拖动滑块选起点，再选时长（最长 8 秒）',
             style: TextStyle(
               fontSize: 12,
               color: AppColors.w.withValues(alpha: 0.72),
@@ -88,7 +122,7 @@ class _GifClipSheetState extends State<GifClipSheet> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
           child: SliderTheme(
             data: SliderThemeData(
               activeTrackColor: AppColors.accent,
@@ -99,24 +133,22 @@ class _GifClipSheetState extends State<GifClipSheet> {
               showValueIndicator: ShowValueIndicator.always,
               trackHeight: 4,
             ),
-            child: RangeSlider(
-              values: _values,
+            child: Slider(
+              value: _start.clamp(0.0, _maxStart < 0 ? 0 : _maxStart),
               min: 0,
-              max: widget.totalDuration <= 0 ? 1 : widget.totalDuration,
-              divisions: widget.totalDuration <= 0
-                  ? 1
-                  : (widget.totalDuration * 10).round(),
-              labels: RangeLabels(_fmtClip(_values.start), _fmtClip(_values.end)),
-              onChanged: _onChanged,
+              max: _maxStart < 0 ? 1 : _maxStart,
+              divisions: _maxStart <= 0 ? 1 : (_maxStart * 2).round(),
+              label: _fmtClip(_start),
+              onChanged: _maxStart <= 0 ? null : _setStart,
             ),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 2),
           child: Row(
             children: [
               Text(
-                '${_fmtClip(_values.start)} — ${_fmtClip(_values.end)}',
+                '${_fmtClip(_start)} — ${_fmtClip(_end)}',
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
@@ -124,24 +156,64 @@ class _GifClipSheetState extends State<GifClipSheet> {
                 ),
               ),
               const Spacer(),
+              IconButton(
+                tooltip: '起点后退 0.5 秒',
+                onPressed: _start <= 0 ? null : () => _setStart(_start - minLen),
+                icon: const Icon(Icons.replay_5, size: 18),
+                color: Colors.white,
+                disabledColor: AppColors.w.withValues(alpha: 0.25),
+                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                padding: EdgeInsets.zero,
+              ),
+              IconButton(
+                tooltip: '起点前进 0.5 秒',
+                onPressed: _start >= _maxStart
+                    ? null
+                    : () => _setStart(_start + minLen),
+                icon: const Icon(Icons.forward_5, size: 18),
+                color: Colors.white,
+                disabledColor: AppColors.w.withValues(alpha: 0.25),
+                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                padding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 4),
+          child: Row(
+            children: [
               Text(
-                '时长 ${duration.toStringAsFixed(1)} 秒',
+                '时长',
                 style: TextStyle(
                   fontSize: 12,
                   color: AppColors.w.withValues(alpha: 0.72),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  children: _durations.map(_durationChip).toList(),
+                ),
+              ),
+              Text(
+                '${_duration.toStringAsFixed(1)} 秒',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.accent,
                 ),
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
           child: SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: () => widget.onConfirm(
-                GifClipRange(_values.start, _values.end),
-              ),
+              onPressed: () => widget.onConfirm(GifClipRange(_start, _end)),
               icon: const Icon(Icons.gif_box_outlined, size: 18),
               label: const Text('开始导出'),
             ),
@@ -301,18 +373,23 @@ class GifResultSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // v2.0.111：预览与分享用 cache 文件（Android 11+ 无法用 File 读公共路径），
+    // 展示 / 复制用 result.path（Download/Camby 公共路径或降级路径）。
+    final preview = result.previewPath.isNotEmpty ? result.previewPath : result.path;
+    final fileName = result.path.split(Platform.pathSeparator).last;
     return AppSheet(
       title: 'GIF 已生成',
       compact: true,
+      maxWidth: 420,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 260),
+            constraints: const BoxConstraints(maxHeight: 150),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
               child: Image.file(
-                File(result.path),
+                File(preview),
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.high,
               ),
@@ -320,10 +397,10 @@ class GifResultSheet extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text(
             result.path,
-            maxLines: 2,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 11,
@@ -332,10 +409,11 @@ class GifResultSheet extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
           child: Text(
             '${result.duration.toStringAsFixed(1)} 秒 · '
-            '${(result.bytes / 1024 / 1024).toStringAsFixed(2)} MB · 已保存到手机',
+            '${(result.bytes / 1024 / 1024).toStringAsFixed(2)} MB · '
+            '${result.isPublic ? "已保存到 Download/Camby" : "已保存到手机"}',
             style: TextStyle(
               fontSize: 12,
               color: AppColors.w.withValues(alpha: 0.78),
@@ -343,7 +421,7 @@ class GifResultSheet extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: Row(
             children: [
               Expanded(
@@ -354,11 +432,11 @@ class GifResultSheet extends StatelessWidget {
                         ShareParams(
                           files: [
                             XFile(
-                              result.path,
+                              preview,
                               mimeType: 'image/gif',
                             ),
                           ],
-                          subject: result.path.split(Platform.pathSeparator).last,
+                          subject: fileName,
                         ),
                       );
                     } catch (_) {}

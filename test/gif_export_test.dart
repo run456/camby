@@ -95,16 +95,16 @@ void main() {
     });
   });
 
-  group('v2.0.110 源码守卫', () {
+  group('v2.0.111 源码守卫', () {
     test('版本与依赖锁定为 LGPL full 变体（含 gnutls 支持 https）', () {
       final pubspec = src('pubspec.yaml');
-      expect(pubspec.contains('version: 2.0.110+310'), isTrue);
+      expect(pubspec.contains('version: 2.0.111+311'), isTrue);
       expect(pubspec.contains('ffmpeg_kit_flutter_new_full: 2.5.8'), isTrue);
       expect(pubspec.contains('ffmpeg_kit_flutter_new_video:'), isFalse,
           reason: 'video 变体 --disable-openssl，https 取流会失败');
       expect(pubspec.contains('ffmpeg_kit_flutter_new:'), isFalse,
           reason: '默认 full-gpl 包不能进主项目');
-      expect(kClientVersion, '2.0.110');
+      expect(kClientVersion, '2.0.111');
     });
 
     test('v2.0.109 修复：临时目录用 App 私有 cache，不再用 systemTemp', () {
@@ -128,9 +128,11 @@ void main() {
       expect(player.contains('// v2.0.108：底部工具条新增 GIF 截取入口'), isTrue);
     });
 
-    test('双手柄时间轴限制 8 秒，进度面板支持取消', () {
+    test('单滑块选起点 + 时长芯片限制 8 秒，进度面板支持取消', () {
       final sheet = src('lib/widgets/gif_sheet.dart');
-      expect(sheet.contains('RangeSlider('), isTrue);
+      expect(sheet.contains('Slider('), isTrue);
+      expect(sheet.contains('RangeSlider('), isFalse,
+          reason: '双手柄已改为单滑块，避免平板难点');
       expect(sheet.contains('const maxLen = 8.0'), isTrue);
       expect(sheet.contains('const minLen = 0.5'), isTrue);
       expect(sheet.contains('取消导出'), isTrue);
@@ -146,7 +148,7 @@ void main() {
       expect(core.contains('_safeCommand(args)'), isTrue);
       expect(core.contains("..add('***')"), isTrue,
           reason: '-headers 值必须脱敏，不能把 token 写进日志');
-      expect(core.contains("'Camby/2.0.110'"), isTrue);
+      expect(core.contains("'Camby/2.0.111'"), isTrue);
 
       final sheet = src('lib/widgets/gif_sheet.dart');
       expect(sheet.contains('复制错误详情'), isTrue);
