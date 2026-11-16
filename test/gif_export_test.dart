@@ -95,16 +95,16 @@ void main() {
     });
   });
 
-  group('v2.0.109 源码守卫', () {
+  group('v2.0.110 源码守卫', () {
     test('版本与依赖锁定为 LGPL full 变体（含 gnutls 支持 https）', () {
       final pubspec = src('pubspec.yaml');
-      expect(pubspec.contains('version: 2.0.109+309'), isTrue);
+      expect(pubspec.contains('version: 2.0.110+310'), isTrue);
       expect(pubspec.contains('ffmpeg_kit_flutter_new_full: 2.5.8'), isTrue);
       expect(pubspec.contains('ffmpeg_kit_flutter_new_video:'), isFalse,
           reason: 'video 变体 --disable-openssl，https 取流会失败');
       expect(pubspec.contains('ffmpeg_kit_flutter_new:'), isFalse,
           reason: '默认 full-gpl 包不能进主项目');
-      expect(kClientVersion, '2.0.109');
+      expect(kClientVersion, '2.0.110');
     });
 
     test('v2.0.109 修复：临时目录用 App 私有 cache，不再用 systemTemp', () {
@@ -136,6 +136,29 @@ void main() {
       expect(sheet.contains('取消导出'), isTrue);
       expect(sheet.contains('系统分享'), isTrue);
       expect(sheet.contains('复制路径'), isTrue);
+    });
+
+    test('v2.0.110：失败详情可见 + 日志落盘 + token 脱敏', () {
+      final core = src('lib/player/gif_export.dart');
+      expect(core.contains('lastError'), isTrue);
+      expect(core.contains('last_export.log'), isTrue);
+      expect(core.contains('_writeLogFile()'), isTrue);
+      expect(core.contains('_safeCommand(args)'), isTrue);
+      expect(core.contains("..add('***')"), isTrue,
+          reason: '-headers 值必须脱敏，不能把 token 写进日志');
+      expect(core.contains("'Camby/2.0.110'"), isTrue);
+
+      final sheet = src('lib/widgets/gif_sheet.dart');
+      expect(sheet.contains('复制错误详情'), isTrue);
+      expect(sheet.contains('导出失败原因'), isTrue);
+
+      final player = src('lib/pages/player_page.dart');
+      expect(player.contains('v2.0.110：失败时保留进度面板'), isTrue);
+      expect(
+        player.contains("if (!controller.isCancelled) showToast(context, 'GIF 导出失败')"),
+        isFalse,
+        reason: '失败详情已在面板展示，不能再弹笼统 toast',
+      );
     });
   });
 }

@@ -3889,3 +3889,31 @@ IPZZ-479，平板同日却是空。
 - APK / aapt 校验见本节构建结果。
 
 **真机待确认**：本地与 Emby 网络流（含 https）均能导出；产物可预览 / 分享 / 复制路径。
+
+---
+
+## §120 修复 v2.0.110（GIF 导出失败详情可见 + 日志落盘）
+
+**用户反馈**：v2.0.109 仍导出失败，问「日志信息在哪看」。
+
+**根因**：`player_page.dart` 导出 `catchError` 内立即 `Navigator.pop()` 关掉进度面板，
+`GifExportController` 已记录的 `stage=失败 / detail=具体原因` 一闪而过；且没有落盘日志，
+UI 只剩 `GIF 导出失败` 一句 toast。
+
+**改动**：
+| 文件 | 内容 |
+|---|---|
+| `lib/player/gif_export.dart` | 新增 `lastError` / `_logBuffer` / `_logLine` / `_safeCommand` / `_writeLogFile`；失败时写 `Camby/GIF/last_export.log` 并把路径附在 `lastError`；`-headers` 值写日志前替换为 `***` |
+| `lib/widgets/gif_sheet.dart` | 进度面板常驻显示「导出失败原因」红框、六行详情 + `复制错误详情` 按钮；失败时底部按钮变「关闭」 |
+| `lib/pages/player_page.dart` | `catchError` 不再 pop 面板；`result==null` 不再弹笼统 toast；失败状态点关闭不再重复触发取消 |
+
+**验证**：
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 均为基线存量提示）。
+- `flutter test`：**920 passed**；唯一失败的 `浅色 · 首页` golden 快照为本机字体渲染差异（首页源码与快照均未改），与本次改动无关。
+- `flutter test test/gif_export_test.dart`：**10/10 passed**（新增失败详情 / 日志落盘 / token 脱敏守卫）。
+- Release 构建成功：`build/app/outputs/flutter-apk/app-release.apk`（69.0MB）；`aapt` 校验 `versionCode=310 / versionName=2.0.110`。
+- 解包 APK 确认：`libavformat.so` 编译参数 `--disable-openssl --enable-gnutls` 且含 `gnutls_handshake` 等符号（HTTPS 后端保留）；`libavfilter.so` 含 `palettegen / paletteuse`；arm64 原生库 5 个齐全。
+- 产物：`/workspace/release/camby-2.0.110-release-arm64.apk`。
+
+**真机待确认**：复现失败后面板内应直接显示具体原因（如 `缓存片段失败：…`），
+点「复制错误详情」把文字发开发者；完整日志也可从 `Camby/GIF/last_export.log` 取。

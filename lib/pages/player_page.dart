@@ -2127,7 +2127,8 @@ class PlayerPageState extends State<PlayerPage>
         return GifProgressSheet(
           controller: controller,
           onCancel: () {
-            controller.cancel();
+            // 失败状态下只关闭面板，避免重复取消改写已展示的错误文案
+            if (controller.stage.value != '失败') controller.cancel();
             Navigator.of(context).maybePop();
           },
         );
@@ -2142,7 +2143,9 @@ class PlayerPageState extends State<PlayerPage>
         })
         .catchError((Object e) async {
           await pushed.future;
-          if (mounted && route.isCurrent) Navigator.of(context).pop();
+          // v2.0.110：失败时保留进度面板，让 lastError 的详细原因与
+          // 「复制错误详情」按钮可见（原先直接 pop，用户只能看到一句
+          // 笼统的「GIF 导出失败」，无法定位）。
           return null;
         });
 
@@ -2150,7 +2153,7 @@ class PlayerPageState extends State<PlayerPage>
     final result = await exportFuture;
     if (!mounted) return;
     if (result == null) {
-      if (!controller.isCancelled) showToast(context, 'GIF 导出失败');
+      // v2.0.110：失败详情已保留在导出面板内，不再用笼统 toast 覆盖。
       return;
     }
     showToast(context, 'GIF 已保存到手机');

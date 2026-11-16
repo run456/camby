@@ -10,7 +10,7 @@ import 'package:ffmpeg_kit_flutter_new_full/statistics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// v2.0.109：GIF 截取导出（修复 v2.0.108 首版导出失败）。
+/// v2.0.110：GIF 截取导出（修复 v2.0.109 失败详情不可见 + 日志落盘）。
 ///
 /// 技术路线：
 ///  1. FFmpegKit 先把所选片段**缓存成本地 MKV**（网络流带同源鉴权头 +
@@ -25,6 +25,9 @@ import 'package:path_provider/path_provider.dart';
 ///  * FFmpegKit 由不含 TLS 的 `video` 变体（`--disable-openssl`，https 取流
 ///    直接 `Protocol not found`）换成同为 LGPL 的 `full` 变体（含 gnutls），
 ///    网络流 https 取流恢复可用。
+///
+/// v2.0.110：失败时把错误详情写入 `lastError` 并落盘 `last_export.log`，
+/// 面板不再被立即关闭，用户可一键复制错误详情发给开发者。
 class GifClipRange {
   const GifClipRange(this.start, this.end);
 
@@ -89,9 +92,46 @@ class GifExportController {
   final ValueNotifier<double> progress = ValueNotifier<double>(0);
   final ValueNotifier<String> stage = ValueNotifier<String>('准备片段');
   final ValueNotifier<String> detail = ValueNotifier<String>('');
+  /// v2.0.110：失败详情（含日志文件路径），供面板展示与一键复制。
+  final ValueNotifier<String> lastError = ValueNotifier<String>('');
 
+  final StringBuffer _logBuffer = StringBuffer();
   int? _sessionId;
   bool _cancelled = false;
+
+  /// 记录一条导出日志。命令里的 -headers 值在调用处已脱敏。
+  void _logLine(String line) => _logBuffer.writeln(line);
+
+  /// 记录命令时剔除 -headers 的值，避免把鉴权 token 写进日志/剪贴板。
+  List<String> _safeCommand(List<String> args) {
+    final out = <String>[];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] == '-headers' && i + 1 < args.length) {
+        out..add('-headers')..add('***');
+        i++;
+      } else {
+        out.add(args[i]);
+      }
+    }
+    return out;
+  }
+
+  /// 把完整日志落到 App 文档目录，返回路径；失败时返回空串。
+  Future<String> _writeLogFile() async {
+    try {
+      final dir = await gifOutputDirectory();
+      final path = '${dir.path}${Platform.pathSeparator}last_export.log';
+      await File(path).writeAsString(
+        'Camby GIF 导出日志 · ${DateTime.now()}\n'
+        '────────────────────────────\n'
+        '$_logBuffer',
+        mode: FileMode.write,
+      );
+      return path;
+    } catch (_) {
+      return '';
+    }
+  }
 
   bool get isCancelled => _cancelled;
 
@@ -103,6 +143,7 @@ class GifExportController {
   }
 
   Future<GifExportResult> export(GifExportRequest request) async {
+    _logBuffer.clear();
     final range = normalizeClipRange(
       start: request.range.start,
       end: request.range.end,
@@ -186,9 +227,13 @@ class GifExportController {
       });
       rethrow;
     } catch (e) {
+      final msg = e.toString();
+      final logPath = await _writeLogFile();
+      final full = logPath.isEmpty ? msg : '$msg\n完整日志：$logPath';
       _safeSet(() {
         stage.value = '失败';
-        detail.value = e.toString();
+        detail.value = msg;
+        lastError.value = full;
       });
       rethrow;
     } finally {
@@ -209,6 +254,7 @@ class GifExportController {
     if (_cancelled) throw const GifExportCanceled();
     final done = Completer<FFmpegSession>();
     final logs = <String>[];
+    _logLine('[$phase] ' + _safeCommand(args).join(' '));
 
     final session = await FFmpegKit.executeWithArgumentsAsync(
       args,
@@ -219,6 +265,7 @@ class GifExportController {
         final msg = log.getMessage();
         if (msg.isEmpty) return;
         logs.add(msg);
+        _logLine('[$phase] ' + msg);
         if (logs.length > 20) logs.removeAt(0);
         _safeSet(() => detail.value = msg.length > 140 ? msg.substring(0, 140) : msg);
       },
@@ -249,8 +296,10 @@ class GifExportController {
       final tail = logs.isEmpty
           ? '退出码 $rc'
           : logs.skip(math.max(0, logs.length - 3)).join(' | ');
+      _logLine('[$phase] 失败，退出码 $rc：$tail');
       throw GifExportException('$phase失败：$tail');
     }
+    _logLine('[$phase] 完成');
   }
 
   void _set(double value, String phase, String text) {
@@ -317,7 +366,7 @@ List<String> buildCacheSegmentArguments({
   final args = <String>['-hide_banner', '-loglevel', 'error'];
   if (headers != null) {
     args
-      ..addAll(['-user_agent', 'Camby/2.0.109'])
+      ..addAll(['-user_agent', 'Camby/2.0.110'])
       ..addAll(['-headers', headers])
       // 绿联 / 家用 NAS 常用自签证书，取流时按项目既有策略跳过校验
       ..addAll(['-tls_verify', '0']);

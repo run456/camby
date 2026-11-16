@@ -210,13 +210,81 @@ class GifProgressSheet extends StatelessWidget {
             ),
           ),
         ),
+        // v2.0.110：失败详情常驻面板，可一键复制发给开发者。
+        ValueListenableBuilder<String>(
+          valueListenable: controller.lastError,
+          builder: (_, error, __) {
+            if (error.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.red.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: Colors.red.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '导出失败原因',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.redAccent,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      error,
+                      maxLines: 6,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.w.withValues(alpha: 0.86),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: error),
+                          );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('错误详情已复制，可发给开发者'),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.copy, size: 14),
+                        label: const Text('复制错误详情'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
           child: SizedBox(
             width: double.infinity,
             child: FilledButton.tonal(
               onPressed: onCancel,
-              child: const Text('取消导出'),
+              child: ValueListenableBuilder<String>(
+                valueListenable: controller.stage,
+                builder: (_, s, __) => Text(
+                  s == '失败' ? '关闭' : '取消导出',
+                ),
+              ),
             ),
           ),
         ),
