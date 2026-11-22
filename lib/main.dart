@@ -51,10 +51,13 @@ Future<void> main() async {
   await AppHaptics.load();
   _guard('Inspire.warmUp', Inspire.warmUp);
   _guard('imageCache', () {
-    // 图片内存缓存：千部库滚动时减少「解码→淘汰→再解码」抖动
+    // 图片内存缓存：千部库滚动时减少「解码→淘汰→再解码」抖动。
+    // v2.0.142：从 1200 张 / 192MB 下调到 900 张 / 128MB —— 配合海报墙解码
+    // 宽度减半（1200→480/600），低内存平板（荣耀等）峰值占用显著下降，
+    // 又远高于常用图规模，不会引起滚动反复解码。
     PaintingBinding.instance.imageCache
-      ..maximumSize = 1200
-      ..maximumSizeBytes = 192 << 20;
+      ..maximumSize = 900
+      ..maximumSizeBytes = 128 << 20;
   });
   _guard('MediaKit', MediaKit.ensureInitialized);
   runApp(const CambyApp());

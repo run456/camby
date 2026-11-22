@@ -1626,9 +1626,11 @@ class _DetailPageState extends State<DetailPage> {
         const SizedBox(height: 18),
         _episodePicker(),
       ],
+      // v2.0.124：多版本选择移到「剧情简介」上方（继续播放下面），
+      // 选版本紧跟起播操作，选完立刻能看到该版本规格再往下看简介。
+      ..._versionSection(),
       const SizedBox(height: 16),
       _overviewCard(item),
-      ..._versionSection(),
       if (item.filePath.isNotEmpty ||
           item.fileSizeBytes > 0 ||
           _selectedVersion != null) ...[
@@ -1721,6 +1723,8 @@ class _DetailPageState extends State<DetailPage> {
         _episodePicker(),
         const SizedBox(height: 22),
       ],
+      // 版本（v2.0.124）：移到剧情简介上方（继续播放下面），切换后路径 / 规格一起刷新
+      ..._versionSection(spacing: 22),
       // 剧情简介（设计稿板块 1）
       Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1731,8 +1735,6 @@ class _DetailPageState extends State<DetailPage> {
       ),
       const SizedBox(height: 10),
       _overviewCard(item, withTitle: false),
-      // 版本（v2.0.65）：与媒体信息相邻，切换后路径 / 规格一起刷新
-      ..._versionSection(spacing: 22),
       // 媒体信息（设计稿板块 2）
       if (item.filePath.isNotEmpty ||
           item.fileSizeBytes > 0 ||

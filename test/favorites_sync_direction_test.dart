@@ -20,6 +20,7 @@ class _FakeServer extends EmbyServer {
       );
 
   final List<String> createdNames = [];
+  final List<(String, List<String>)> createdWithIds = [];
   final Map<String, String> renamed = {};
   final List<(String, List<String>)> added = [];
   final List<(String, List<String>)> removed = [];
@@ -29,6 +30,7 @@ class _FakeServer extends EmbyServer {
   @override
   Future<String?> createPlaylist(String name, List<String> ids) async {
     createdNames.add(name);
+    createdWithIds.add((name, List<String>.from(ids)));
     return 'pl_$name';
   }
 
@@ -163,7 +165,7 @@ void main() {
   });
 
   group('上传（本地 → 服务端）', () {
-    test('覆盖：服务端以本机为准，删多余夹与多余影片', () async {
+    test('覆盖：服务端以本机为准，删旧夹重建 + 删多余夹（v2.0.128 根治重复）', () async {
       final s = _FakeServer()
         ..playlists = [
           ServerPlaylist('p1', '云端旧名', ['m1', 'm3']),
@@ -179,12 +181,47 @@ void main() {
         ),
       ]);
       await st.uploadFoldersToServer(overwrite: true);
-      expect(s.renamed['p1'], '本机名');
-      expect(_addedContains(s, 'p1', 'm2'), isTrue);
-      expect(_removedContains(s, 'p1', 'm3'), isTrue, reason: '覆盖会删服务端多出的影片');
+      // v2.0.128：覆盖走「删旧夹 + 按本机片单重建」，不再增量 rename/add/remove
+      expect(s.deleted, contains('p1'), reason: '覆盖先删旧播放列表');
       expect(s.deleted, contains('pOther'), reason: '覆盖会删服务端独有的夹');
+      expect(s.renamed, isEmpty, reason: '覆盖不再走改名');
+      expect(s.added, isEmpty, reason: '覆盖不再走增量追加（重复累积的根因）');
+      expect(s.removed, isEmpty, reason: '覆盖不再走增量移片');
+      final rebuilt = s.createdWithIds.where((e) => e.$1 == '本机名').toList();
+      expect(rebuilt, hasLength(1), reason: '用本机片单重建一次');
+      expect(rebuilt.single.$2, ['m1', 'm2'], reason: '新片单严格等于本机片单、无重复');
       expect(st.folders.length, 1);
+      expect(st.folders.single.playlistId, 'pl_本机名', reason: 'playlistId 换绑到重建后的新夹');
       expect(st.folders.single.itemIds, ['m1', 'm2']);
+    });
+
+    test('覆盖：重复上传不再累积重复影片（每次都重建为新片单）', () async {
+      // 模拟用户反复点「覆盖上传」：旧实现每次把本机片单追加一遍，
+      // 服务器片单会从 [m1,m2] → [m1,m2,m1,m2] → ...；重建实现恒等于本机片单。
+      final s = _FakeServer()
+        ..playlists = [ServerPlaylist('p1', '教师', ['m1', 'm2', 'm1', 'm2', 'm1'])];
+      final st = _state(s, [
+        FavoriteFolder(
+          id: 'f1',
+          name: '教师',
+          itemIds: ['m1', 'm2'],
+          serverId: 's1',
+          playlistId: 'p1',
+        ),
+      ]);
+      await st.uploadFoldersToServer(overwrite: true);
+      // 第一次：删掉含重复的旧夹，重建为干净的 [m1,m2]
+      final first = s.createdWithIds.where((e) => e.$1 == '教师').toList();
+      expect(first.single.$2, ['m1', 'm2']);
+      expect(_addedContains(s, 'p1', 'm1'), isFalse, reason: '绝不增量追加');
+
+      // 第二次：即便远端 mock 仍是脏数据，重建结果依旧干净、不累积
+      await st.uploadFoldersToServer(overwrite: true);
+      final all = s.createdWithIds.where((e) => e.$1 == '教师').toList();
+      expect(all, hasLength(2));
+      for (final c in all) {
+        expect(c.$2, ['m1', 'm2'], reason: '每次重建片单都严格等于本机，不重复');
+      }
     });
 
     test('合并：保留服务端独有夹与影片，并把它们带回本机', () async {
@@ -236,6 +273,25 @@ void main() {
         settings.contains('downloadFoldersFromServer(overwrite: false)'),
         isTrue,
       );
+    });
+
+    test('v2.0.128：覆盖上传走删旧夹重建，不再增量追加（根治重复累积）', () {
+      final app = File('lib/app_state.dart').readAsStringSync();
+      // 覆盖分支用 deletePlaylist + createPlaylist 重建
+      expect(app.contains('if (overwrite) {'), isTrue);
+      final at = app.indexOf('// v2.0.128 —— 覆盖模式');
+      expect(at, greaterThan(0), reason: '覆盖重建逻辑存在');
+      final mergeAt = app.indexOf('// 合并模式：保留两端各自的影片', at);
+      final seg = app.substring(at, mergeAt);
+      expect(seg.contains('await s.deletePlaylist(pid)'), isTrue,
+          reason: '覆盖先删旧夹');
+      expect(seg.contains('await s.createPlaylist(f.name, f.itemIds)'), isTrue,
+          reason: '覆盖用本机片单一次性重建');
+      expect(seg.contains('return f.copyWith(playlistId: newPid, pendingSync: false)'), isTrue,
+          reason: 'playlistId 换绑新夹');
+      // 覆盖分支内不得再有增量 addToPlaylist（重复累积的根因）
+      expect(seg.contains('addToPlaylist'), isFalse,
+          reason: '覆盖重建段内禁止增量追加');
     });
 
     test('收藏页提供上传/下载双按钮与覆盖/合并选项', () {

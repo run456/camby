@@ -30,10 +30,17 @@ class ImageSsl {
   static CacheManager? _manager;
 
   /// 用默认缓存 key，升级后已缓存的海报不会全部失效。
+  ///
+  /// v2.0.142：磁盘缓存不再无限增长。此前用 Config 默认（2000 个对象 / 90 天），
+  /// 千部库 + 三处海报墙 + 详情页大图长期累积，低内存平板磁盘索引膨胀，
+  /// 配合内存解码压力偶发卡顿 / 未响应。现限制到 400 个对象、30 天过期，
+  /// LRU 淘汰最久未用的图，缓存命中率几乎不受影响（常用图始终在列）。
   static CacheManager get manager => _manager ??= CacheManager(
     Config(
       DefaultCacheManager.key,
       fileService: HttpFileService(httpClient: _newHttpClient()),
+      maxNrOfCacheObjects: 400,
+      stalePeriod: const Duration(days: 30),
     ),
   );
 

@@ -62,6 +62,10 @@ class PlaybackPlan {
   final AudioDelivery audioDelivery;
 
   /// HDR / DV 一律走 MPV：Exo 侧没有任何色调映射 / DV 参数入口。
+  /// v2.0.138：strm 片源（含 strm 预告片）也强制走 MPV —— strm 只是一行 URL，
+  /// Emby 的 `/Videos/{id}/stream?Static=true` 会 302 到第三方直链（网盘反代 /
+  /// 短链），Exo 的 DefaultHttpDataSource 跨协议跳转 / 防盗链 UA 都拉不动，报
+  /// `Source error`；MPV 的 ffmpeg 能跟随 302 且能带自定义 UA，是唯一稳的路。
   final bool forceMpv;
 
   /// DV Profile 5 的 IPTPQc2 → BT.2020 转换依赖 vo=gpu-next + libplacebo。
@@ -93,16 +97,19 @@ PlaybackPlan resolvePlaybackPlan({
   required MediaItem item,
   required bool preferMpv,
   bool forceVideoTranscode = false,
+  // v2.0.138：调用方可显式传入；默认从 item.isStrm 推导，避免漏传。
+  bool? isStrm,
 }) {
   final range = item.effectiveRange;
   final problematic = isProblematicAudio(item.audioCodec, item.audioChannels);
   final delivery = forceVideoTranscode
       ? AudioDelivery.fullTranscode
       : (problematic ? AudioDelivery.audioOnly : AudioDelivery.direct);
+  final strm = isStrm ?? item.isStrm;
   return PlaybackPlan(
     range: range,
     audioDelivery: delivery,
-    forceMpv: preferMpv || range.isHdr,
+    forceMpv: preferMpv || range.isHdr || strm,
     useGpuNext: range.needsGpuNext,
     toneMapToSdr: range.isHdr,
     stereoDownmix: problematic,

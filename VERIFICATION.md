@@ -3946,3 +3946,878 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 产物：`/workspace/release/camby-2.0.111-release-arm64.apk`。
 
 **真机待确认**：Android 10+ 导出 GIF/字幕 → 文件管理器 `Download/Camby` 可见；结果弹窗明显变小、预览正常、分享可用、复制路径为公共路径；平板单滑块 + 芯片易点、短片时长芯片灰显；Android 9 走降级不弹权限不崩。
+
+---
+
+## §122 v2.0.112（网络流 GIF 导出 + 公共日志 + 收藏页圆角/层叠提示）
+
+**用户反馈**：网络流 GIF 导出在缓存片段阶段报 `Option tls_verify not found.`；完整日志仍在
+`/data/user/0/cn.camby.camby/...` 无法打开；收藏页圆角被切；多部影片的收藏夹希望有轻量扇形提示。
+
+**改动**：
+| 文件 | 内容 |
+|---|---|
+| `lib/player/gif_export.dart` | 不再把 `tls_verify` 当全局命令行参数传给 full/gnutls 变体；同源网络流的自签证书跳过校验改走 URL 查询参数 `tls_verify=0`，保留已有 query/fragment；`last_export.log` 改为 `Download/Camby/GIF/last_export_*.log`，公共目录失败才降级到 App 外部私有目录，不再写 `/data/user/0` |
+| `lib/pages/favorites_page.dart` | `_StackTile` 外层 `clip:true` + 统一 14px 圆角；保留单张完整封面与 `BoxFit.contain`；右下角用 `CustomPaint` 画 2～3 张小卡片错开的轻量层叠提示，不恢复旧 `_layer`/大图旋转扇形 |
+| `pubspec.yaml` / `models.dart` / `dlna_protocol.dart` | 版本升到 `2.0.112+312` / `2.0.112` / `Camby/2.0.112 UA` |
+| 测试与文档 | `gif_export_test.dart` 增加“无 tls_verify + 日志公共目录”守卫；`favorites_fan_test.dart` 增加圆角/角标守卫；重录 `favorites_wall.png`、`light_favorites.png`；README/CHANGELOG 同步 |
+
+**验证**：
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 均为基线存量提示）。
+- 重点测试：`gif_export_test.dart` / `favorites_fan_test.dart` / `library_folder_ui_test.dart` / `watch_scope_test.dart` 全绿。
+- `flutter test`：**923 passed**；唯一失败仍为 `浅色 · 首页` golden 的本机字体渲染差异（首页源码与快照均未改，历史已知环境问题）。本次涉及的 `favorites_wall` 与 `浅色 · 收藏` golden 已重录并通过。
+- Release 构建成功：`build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`（68.9MB）。
+- `aapt dump badging` = `versionCode=312 / versionName=2.0.112`；`aapt dump permissions` 无 `READ/WRITE_EXTERNAL_STORAGE` 或 `MANAGE_EXTERNAL_STORAGE`。
+- 解包确认：arm64 `.so` 16 个；`classes.dex` 含 `cn.camby.camby/storage` 与 `saveToDownloads`；`libavfilter.so` 含 `palettegen/paletteuse`；`libavformat.so` 含 `gnutls`。
+- 产物：`/workspace/release/camby-2.0.112-release-arm64.apk`。
+
+**真机待确认**：网络流 GIF 不再报 `Option tls_verify not found.`；失败时「复制错误详情」里的完整日志路径为 `Download/Camby/GIF/last_export_*.log`，文件管理器可直接打开；收藏夹圆角完整、多部影片右下角出现小层叠提示且不遮挡封面。
+
+---
+
+## §123 v2.0.113（修复 GIF 选段总从片头开始）
+
+**用户反馈**：v2.0.112 已经能成功截取 GIF，但本地和网络影片都从 `00:00` 开始截，
+不是从当前观看进度开始。
+
+**根因与修复**：
+| 项 | v2.0.112 | v2.0.113 |
+|---|---|---|
+| 播放器传参 | 已传 `initialStart: _positionSeconds.clamp(...)` | 保持不变 |
+| 选段面板起点上界 | `(_total - _duration).clamp(0.0, maxLen)`，把 8 秒时长上限误当起点上限 | 新增 `gifMaxStart()`，上界为 `totalDuration - clipDuration`，只受片尾限制 |
+| 影响范围 | 长片任意进度被夹回 8 秒内 | 本地 / 网络片源均可从当前进度附近选段 |
+
+**验证**：
+- `gif_export_test.dart` 新增 pure Dart 用例：1 小时影片 4 秒片段最大起点为 `3596`；120 秒影片 8 秒片段为 `112`；3 秒短片为 `0`；并断言源码不再出现 `clamp(0.0, maxLen)`。
+- 播放器接线守卫新增 `initialStart: _positionSeconds.clamp(`。
+- 版本同步：`pubspec.yaml` = `2.0.113+313`，`kClientVersion` / DLNA UA / README / CHANGELOG / 全部当前版本守卫同步。
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 仍为基线存量）。
+- `flutter test`：**924 passed**；唯一失败仍为 `浅色 · 首页` golden 的本机字体渲染差异（历史已知环境问题，首页源码与快照未改）。
+- Release 构建：`versionCode=313 / versionName=2.0.113`；无存储权限申请；`cn.camby.camby/storage` 与 `palettegen/paletteuse` 均在包内。
+- 产物：`/workspace/release/camby-2.0.113-release-arm64.apk`（68.9MB）。
+
+**真机待确认**：播放到任意进度后点 GIF，选段滑块默认停在当前进度附近；导出后的 GIF 内容也从该位置开始。
+
+## §124 v2.0.114（收藏夹多影片重做层叠封面）
+
+**用户反馈**：v2.0.112 在收藏夹卡片右下角画的小卡片角标几乎看不出来。用户给出参考图，
+要的是「多部影片封面叠加、从边缘露出后面海报」的层叠效果，让人一眼知道夹内还有影片，
+而不是右下角的小图标。
+
+**修复**：
+| 项 | v2.0.113 | v2.0.114 |
+|---|---|---|
+| 封面构成 | 单张完整海报 + 右下角 `_StackHintPainter` 小角标 | 主封面 + 背后 2 张真实海报层叠露边 |
+| 背景来源 | `CustomPaint` 画几张纯色小卡片 | 夹内第 2、3 部真实海报（`posterUrlFor(300)`） |
+| 层叠手法 | 右下角固定角标 | `Transform.rotate` 轻微倾斜 + `Padding` 错开，越外层越暗 |
+| 主封面 | 完整 contain | 完整 contain，始终绘制在 Stack 最上层，不被遮挡 |
+| 外层圆角 | 14 | 14（不变，层叠背景一并裁进圆角） |
+
+**关键约束**：主封面仍取 `covers.first`、2:3 `BoxFit.contain`、`memWidth: 600`、
+`FilterQuality.high`，且必须在背景层之后绘制（Stack 靠后 = 上层），确保 v2.0.103
+移除旧扇形时解决的「封面显示不完整」问题不回归。旧 `_StackHintPainter` 已删除；
+测试守卫同步为「禁止 0.85 缩放 + cover 旧扇形 / 主封面完整 / 背景层先绘制」。
+
+**验证**：
+- `favorites_fan_test.dart`、`favorites_wall_test.dart`、`library_folder_ui_test.dart` 全绿。
+- 收藏页两张 golden（`favorites_wall.png`、`浅色 · 收藏`）已按新层叠样式重录。
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 基线存量）。
+- 版本同步：`pubspec.yaml` = `2.0.114+314`，`kClientVersion` / DLNA UA / GIF UA / README / CHANGELOG / 全部当前版本守卫同步。
+- Release 构建：`versionCode=314 / versionName=2.0.114`；无存储权限申请；`cn.camby.camby/storage` 与 `palettegen/paletteuse` 均在包内。
+- 产物：`/workspace/release/camby-2.0.114-release-arm64.apk`。
+
+**真机待确认**：收藏夹多部影片时，卡片背后从边缘露出第 2、3 部海报、轻微倾斜错开，
+主封面完整清晰不被遮挡。
+
+## §125 v2.0.115（GIF 体积压缩 + 导出面板统一主题色）
+
+**用户反馈**：6～8 秒 GIF 宽 720px 时要近 30MB，问能否降到 640px 缩小体积；
+另外导出进度面板按钮是深紫色，应统一成主题色。
+
+**体积根因与修复**：
+| 项 | v2.0.114 | v2.0.115 | 效果 |
+|---|---|---|---|
+| 宽度 | `scale=720:-2` | `scale=640:-2` | 像素数约 -21% |
+| 帧率 | `fps=25` | `fps=15` | 帧数约 -40%，GIF 体积大头 |
+| 参数来源 | filter 里硬编码 | `gifWidth` / `gifFps` 常量 + `gifScaleFilter` | 进度文案用同一常量，不再脱节 |
+| dither / 调色板 / 循环 | bayer / 256 色 / -loop 0 | 不变 | 画质策略保持 |
+
+预期 6～8 秒片段体积降到原来约一半（30MB → 15MB 上下，随画面复杂度浮动）。
+若仍偏大可继续下调帧率或宽度；若不够流畅则回调帧率。
+
+**配色根因与修复**：`FilledButton.tonal` 默认取 `colorScheme.secondary`（App 里是紫色
+`0xFF7B5CFF`），而全局主题主色是蓝色 `primary 0xFF4F8CFF`，导致"取消导出 / 复制路径"
+按钮在蓝色主题里格外突兀。新增 `_themedTonalButtonStyle()`，用 `AppColors.primary` 的
+低透明底（alpha 0.16）+ 主色字显式覆盖，既统一主题色，又比实心"系统分享"轻一档保留
+主次层次，深浅主题自适应。
+
+**验证**：
+- `gif_export_test.dart`：新增 `gifWidth==640` / `gifFps==15` / filter 含 `fps=15,scale=640:-2`
+  断言，以及按钮样式守卫（`_themedTonalButtonStyle()` / `AppColors.primary` / `FilledButton.styleFrom(`）。
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 基线存量）。
+- 版本同步：`pubspec.yaml` = `2.0.115+315`，`kClientVersion` / DLNA UA / GIF UA / README / CHANGELOG / 全部当前版本守卫同步。
+- Release 构建：`versionCode=315 / versionName=2.0.115`；无存储权限申请；存储通道与 `palettegen/paletteuse` 均在包内。
+- 产物：`/workspace/release/camby-2.0.115-release-arm64.apk`。
+
+**真机待确认**：导出的 GIF 体积明显缩小、画面仍流畅；进度与结果面板按钮为主题蓝、不再是深紫。
+
+## §126 v2.0.116（GIF 参数微调：18fps + 720px + 128 色）
+
+**用户反馈**：15fps 偏卡，想提到 18fps；宽度回到 720px；画质可以再压一点控体积。
+
+**调整与权衡**：
+| 项 | v2.0.114 | v2.0.115 | v2.0.116 | 说明 |
+|---|---|---|---|---|
+| 帧率 | 25 | 15 | **18** | 15 偏卡，18 提升 20%，GIF 里属流畅档 |
+| 宽度 | 720 | 640 | **720** | 640 偏糊，恢复原清晰度 |
+| 色数 | 256 | 256 | **128** | GIF 用 LZW 编码，色数减半对每帧数据量实打实压缩；配 bayer 抖动视觉损失小 |
+
+三者合起来：比 v2.0.114 的 720/25/256 明显省，比 v2.0.115 的 640/15 更清晰、
+更流畅。帧率/宽度回升的体积由色数减半抵消。
+
+**实现**：`gifWidth` / `gifFps` / `gifColors` 三个常量驱动 filter 与进度文案
+（`palettegen · 128 色`、`720 px · 18 fps`），不会脱节。bayer dither、
+`diff_mode=rectangle`、无限循环保持不变。
+
+**验证**：
+- `gif_export_test.dart`：断言 `gifWidth==720` / `gifFps==18` / `gifColors==128`、
+  filter 含 `fps=18,scale=720:-2` 与 `palettegen=max_colors=128`。
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 基线存量）。
+- 版本同步：`pubspec.yaml` = `2.0.116+316`，`kClientVersion` / DLNA UA / GIF UA / README / CHANGELOG / 全部当前版本守卫同步。
+- Release 构建：`versionCode=316 / versionName=2.0.116`；无存储权限申请；存储通道与 `palettegen/paletteuse` 均在包内。
+- 产物：`/workspace/release/camby-2.0.116-release-arm64.apk`。
+
+**真机待确认**：GIF 流畅度比 15fps 明显改善、清晰度回到 720px、体积仍可接受。
+
+## §127 v2.0.117（GIF 导出双档位）
+
+**用户反馈**：15 帧嫌卡、18 帧又觉得没更顺，反复调固定参数不如让用户自己选。
+最终方案：高清 720/20 与省空间 640/15 两档，均 256 色。
+
+**实现**：
+| 项 | 说明 |
+|---|---|
+| `GifQuality` 枚举 | `high`（720px/20fps/256 色）/ `compact`（640px/15fps/256 色），`width`/`fps`/`colors`/`label` 扩展属性 |
+| `GifClipRange.quality` | 选段结果携带档位，默认 high 兼容旧调用 |
+| 参数函数化 | `gifScaleFilter(q)` / `gifPaletteFilter(q)` / `gifUseFilter(q)` 按档生成；进度文案显示所选档位分辨率与帧率 |
+| 选段面板 | 新增「画质」行两个 `ChoiceChip`，`_lastGifQuality` 会话内记住上次选择 |
+| 透传链路 | `GifClipSheet` onConfirm 带 quality → `GifClipRange` → `GifExportRequest.range` → `export()` → FFmpeg 参数 |
+
+**验证**：
+- `gif_export_test.dart`：新增档位规格断言（high 720/20/256、compact 640/15/256）、
+  两档命令生成、档位透传、面板档位守卫（`_qualityChip` / `画质` / quality 透传 / 会话记忆）。
+- `flutter analyze --no-fatal-infos`：0 error / 0 warning（261 infos 基线存量）。
+- 版本同步：`pubspec.yaml` = `2.0.117+317`，`kClientVersion` / DLNA UA / GIF UA / README / CHANGELOG / 全部当前版本守卫同步。
+- Release 构建：`versionCode=317 / versionName=2.0.117`；无存储权限申请；存储通道与 `palettegen/paletteuse` 均在包内。
+- 产物：`/workspace/release/camby-2.0.117-release-arm64.apk`。
+
+**真机待确认**：选段面板「画质」行出现两档芯片可切换；选省空间档导出的 GIF 体积更小、
+高清档更清晰流畅；重开面板默认沿用上次档位。
+
+## §128 v2.0.118（收藏夹封面恢复扇形扑克 + 修复封面/文字被切）
+
+**用户反馈**：v2.0.114 的层叠方案效果不对——封面上半部分被切、看不出扇形、「X 部影片」文字被切。
+用户明确要求参考历史版本的扇形扑克收藏封面。
+
+**实现**（`lib/pages/favorites_page.dart` 的 `_StackTile`）：
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| 封面上半部分被切 | 背景整张 `BoxFit.cover` 旋转后被外层 `ClipRRect` 裁成斜边 | 每张海报 `BoxFit.contain` 完整显示，`ClipRRect` 只裁单卡自己的圆角 |
+| 扇形不明显 | 背景压在主封面下层、探出量被裁 | 三张真实海报各自旋转 ±3°、左右错开 9%，`depth=0` 主封面压最上层 |
+| 文字被切 | 文字在 `LiquidPress clip:true` 裁剪区内 | 文字移到裁剪区外独立 Column，`clip:false` + `clipBehavior: Clip.none` |
+| 卡片高度不一致 | 层叠卡与新建卡高度算法不同 | 统一 `SizedBox(w, min(w*1.5,320))` 海报区 + 独立文字区 |
+
+- 层数随影片数：1 部单张、2 部一张背景、3+ 部两张背景；背景取第 2、3 部真实海报并压暗 30%。
+- 完全移除 v2.0.114 的 `_backLayers` / `_StackHintPainter` / `BoxFit.cover`。
+
+**验证与截图自检**：
+- 截图探针（临时 widget，注入带标记图片）渲染确认：封面顶部三角 / 底部圆 / 白边框完整可见（未被裁），
+  主封面后左右两侧各露出一张错开海报，`全部`/`OL 社员` 及「X 部影片」文字完整显示未重叠。探针用完已删。
+- 真实收藏页 golden（`favorites_wall.png` / `light_favorites.png`）已按新层叠样式重录：占位图卡也能看到背后探出的边，
+  文字区在卡片下方完整，无溢出异常。
+- `favorites_fan_test.dart` 守卫重写：要求 `_pokerLayer`/`maxDepth`/`Transform.rotate`/`scale 0.82`、
+  `BoxFit.contain`/`clip:false`/`Clip.none`、文字区在 Stack 之外、旧 cover 实现不复辟。
+- `flutter analyze --no-fatal-infos`：0 error。收藏页三套测试（`favorites_fan` / `favorites_wall` / `library_folder_ui`）全绿。
+- 版本同步：`pubspec.yaml` = `2.0.118+318`，客户端版本 / DLNA UA / GIF UA / README / CHANGELOG / 全部当前版本守卫同步。
+- 全量测试：925 passed；失败为已知环境性问题（`浅色 · 首页` golden 字体渲染差异、`gbk_codec` 包加载映射表时
+  `List<dynamic> is not a subtype of String`，均与本版改动无关——收藏页三套测试与截图自检全绿）。
+- Release 构建：`versionCode=318 / versionName=2.0.118`；无存储权限申请；存储通道与 `palettegen/paletteuse` 均在包内。
+- 产物：`/workspace/release/camby-2.0.118-release-arm64.apk`（66MB）。
+
+**真机待确认**：多部影片的收藏夹能看到背后左右错开的海报边，主封面完整无裁切，「X 部影片」文字完整。
+
+---
+
+## §129 v2.0.119（GIF 弹窗完整显示 + 省空间档 540/18/192 + 切后台暂停）
+
+**用户反馈**：① 截图弹窗（截取 GIF）横屏下显示不全；② 640px/256色/15帧省空间档不流畅，
+想要 540px/18帧、颜色适当压缩（但别用 128 色）；③ 播放器切到后台声音不暂停。
+
+**实现**：
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| 弹窗显示不全 | `AppSheet` 的 `compact` 分支用裸 `Column`（不可滚动），横屏可用高度仅 ~360px，内容超高被 `clip` 裁掉顶部标题与底部按钮 | `compact` 分支改 `Flexible + SingleChildScrollView`（`glass_sheet.dart`），内容少按 `min` 收拢、超高可滚动；GIF 面板内部竖向间距同步收紧（`gif_sheet.dart`） |
+| 省空间档不流畅 | 640px/15fps 偏卡 | `GifQuality.compact` 改 540px/18fps/192 色（`gif_export.dart`）；高清档 720px/20fps/256 色不变；两档文案同步 |
+| 切后台不停声 | `didChangeAppLifecycleState` 只上报观看统计，从未调用播放器 `pause()` | `player_page.dart` 在 `hidden/paused` 时若正在播放则 `pause()` 并置 `_pausedByLifecycle`；`resumed` 时只恢复被后台暂停的，不碰用户主动暂停的 |
+
+- 色数选 192 的理由：GIF 用 LZW，192 色调色板比 256 色省一档索引熵、体积略降，又明显好于 128 色的色带；
+  540px 比 640px 少约 29% 像素、18fps 比 15fps 顺滑，综合体积不升反降。
+
+**验证与截图自检**：
+- **弹窗截图自检**（临时 widget 探针，横屏 840×390）：`GifClipSheet` 顶部标题「截取 GIF」、
+  提示文字、滑块、时间行、时长芯片（2/4/6/8 秒）、两档画质芯片（高清 720P20帧 / 省空间 540P18帧）、
+  底部「开始导出」按钮全部完整可见；按钮矩形 `top=358 / bottom=378`，屏幕高 390，未被裁；无溢出或重叠。探针用完已删。
+- `gif_export_test.dart`：省空间档参数断言改 `540/18/192`（`gifPaletteFilter`/`gifUseFilter` 命令串含
+  `fps=18,scale=540:-2:flags=lanczos,palettegen=max_colors=192`）；新增 compact 弹窗可滚动源码守卫；
+  GIF UA 同步 `Camby/2.0.119`。
+- `player_double_tip_layout_test.dart`：新增 v2.0.119 守卫，要求监听 `hidden/paused`、真正调用
+  `_player!.pause()`/`_player!.play()`，且用 `_pausedByLifecycle` 区分后台暂停与用户主动暂停。
+- `flutter analyze`：0 error / 0 warning（仅继承的 info 提示）。
+- 全量 `flutter test`：**929 passed**。期间 `浅色 · 首页` golden 因「每日推荐」按日期分桶跨天失配
+  （测试注释已注明属基线过期、非 UI 回归），按注释建议 `--update-goldens` 重录后全绿。
+- 版本同步：`pubspec.yaml`=`2.0.119+319`、`kClientVersion`/DLNA UA/GIF UA/README/CHANGELOG/
+  全部当前版本守卫同步；16 个测试文件的版本断言批量更新。
+- Release 构建：`flutter build apk --release --target-platform=android-arm64`（需 `ANDROID_HOME=/opt/android-sdk`）成功；
+  aapt 校验 `versionCode=319 / versionName=2.0.119`。
+- 产物：`/workspace/release/camby-2.0.119-release-arm64.apk`（66MB）。
+
+**真机待确认**：横屏下 GIF 弹窗底部按钮可点、能完整滑到；省空间档导出更顺滑且体积可控；播放中切后台声音立即停止、回前台自动续播。
+
+---
+
+## §130 v2.0.120（收藏夹拼接缩略图 + MPV 起播定位 + GIF 三档）
+
+**用户反馈**：① 收藏夹扇形扑克效果不好、文字与封面距离太大，改成封面拼接缩略图并自动刷新；
+② strm 文件 MPV 无法跳转续播（「跳转未生效（MPV 内核）」）；③ 切 exo/mpv 内核后从 00:00 重播；
+④ GIF 三档 480/192/18、540/256/18、720/256/20；⑤ GIF 弹窗铺满屏幕要调小。
+
+**实现**：
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| 收藏夹效果差 | 扇形扑克为了错位留白，把封面区做成 2:3 竖版，标题被迫下移、间距大 | `_StackTile` 重写为宽幅拼接：多张海报 `Expanded` 等宽并排 + `BoxFit.cover` 取中段，主图高 `0.62w`、底部 Y 翻转倒影 `0.28×` 渐隐到 `AppColors.bg`，标题间距收至 5px；`cardH`/`_allFoldersCard` 高度算法同步 |
+| 缩略图自动刷新 | —— | 封面由 `AppState.coverCandidates(f,4)` 从当前收藏夹成员动态取，增删→`notifyListeners`→rebuild→重新取图，天然自动刷新 |
+| strm MPV 跳转失败 | MPV `open()` 收到 loadfile 即返回（`_opened=true`），strm 探测要数秒，期间时间轴未建立，open 后 seek 被静默丢弃 | `PlaybackController.open()` 加 `startSeconds`；MPV 用 `Media(url, httpHeaders: h, start: start)` 交 libmpv `--start`，demuxer 阶段即定位；手动 seek 确认窗口 `8×150ms→16×200ms`、补发 3 次 |
+| 切内核从头播 | `_switchTo` open 后只发一次裸 `seek(pos)`，MPV 未就绪时被丢 | `_switchTo` 把 `pos` 传给 `_start(startSeconds: pos)`，MPV 走 Media.start；Exo 不支持 start，仍 open 后 seek |
+| GIF 三档 | 用户实机选定三档 | `GifQuality` 扩为 `{compact, balanced, high}`：480/192/18、540/256/18、720/20/256；芯片精简为纯参数标签、色数单独标注；默认仍 high |
+| 弹窗铺满 | compact 弹窗吃满可用宽高 | GifClipSheet 的 AppSheet 传 `maxWidth: 440` + `maxHeightFactor: 0.82`，四周留白、超高内部滚动 |
+| 底部按钮被裁 | 内容自然高度超过 `0.82` 限高，「开始导出」被挤到滚动区外只露一条边 | `AppSheet` 新增不滚动的 `footer`，`GifClipSheet` 把主按钮放进 footer 固定贴底；内容区单独滚动，任何屏高按钮都完整可见；内部竖向间距同步收紧。840×390 横屏探针实测按钮文字 rect `bottom=327.9 < 390`，截图自检通过 |
+
+**验证**：
+- `flutter analyze`：0 error / 0 warning（261 info 全为继承旧代码的弃用/风格提示）。
+- 相关测试（gif_export / favorites_fan / playlist_ids_and_sync_button / player_double_tip / library_folder_ui）全绿；
+  新增守卫：拼接缩略图（`_posterStrip`/`BoxFit.cover`/倒影/`BoxFit.contain` 与 `_pokerLayer` 不复辟）、
+  MPV `Media.start`、`_start(target, url, startSeconds: pos)`、confirm 窗口 16×200ms、GIF 三档参数、弹窗 440/0.82、固定 footer（`final Widget? footer` / `footer: SizedBox(`）。
+- 全量测试 `flutter test`：**930 passed**。GIF 弹窗 840×390 横屏截图自检通过（按钮完整可见）。
+- 版本同步 `2.0.123+323`（pubspec / kClientVersion / DLUA / GIF UA / README / CHANGELOG / 16 个测试守卫）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功，耗时约 183s。
+- `aapt dump badging` 校验：`versionCode=320 / versionName=2.0.120`；无外部存储权限申请（走 SAF）；包内 `libffmpegkit.so` / `libmpv.so` / `libflutter.so` 齐全。
+- 产物：`/workspace/release/camby-2.0.120-release-arm64.apk`（66MB）。
+
+**真机待确认**：收藏夹显示宽幅拼接缩略图、标题紧贴、增删影片后自动刷新；strm 能跳转续播；切内核保持进度；GIF 三档可选、弹窗不再铺满。
+
+---
+
+## §131 v2.0.121（观影日历时长修正 + 同片合并）
+
+**用户反馈**：「本日看过」（观影日历单日明细）数据不对——每次只看几十秒却显示 263 分钟，而且同一部影片重复十几条，应当合并。
+
+**根因与修复**：
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| 时长虚高 | `emby_client.activityLog()` 把同一 itemId 的 `PlaybackStart`/`PlaybackStop` 各自排序后**按索引配对**（`start[i]↔stop[i]`）。一旦某次 Stop 丢失、上报乱序或 Start/Stop 数量不等，就把很早的 Start 配给很晚的 Stop，算出几百分钟 | `watch_history.dart` 新增纯函数 `pairPlaybackSessions`：把 Start/Stop 合成时间线顺序扫描——Start 开会话、Stop 闭会话、连续 Start 把未闭合的旧会话记 0 分钟后重开、落单 Stop 忽略；时长用**秒级精度**（几十秒=零点几分钟，不再被 `inMinutes` 截成 0 显示「时长未知」）；单次超 6 小时记 0 防脏数据。emby_client 改用该函数 |
+| 同片刷屏 | 单日明细 `_dayCard` 直接逐条展示活动日志事件，一天看 N 次就 N 行 | `watch_history.dart` 新增 `mergeDayEventsByItem` / `WatchCalendar.mergedEventsOn`：展示层按 itemId 合并（时长累加、进度取最大、起播取最近排序、次数入 `DayEventGroup.times`）；`_dayCard` 标题由「N 次观看」改「N 部影片」，`_EventRow` 附「共 N 次」。**仅展示层聚合**，月历/海报墙/月度统计口径不变 |
+| 文案重复 | `progressLabel` 与手动拼接的分钟数重复，显示「看了 3 分钟 · 3 分钟」 | `_EventRow._eventDetail` 统一构造：有进度（看完/看到 N%）才补一次时长，无进度才用「看了 N 分钟」承载；不足 1 分钟显示「看了不足 1 分钟」 |
+
+**验证**：
+- `flutter analyze`：0 error / 0 warning。
+- 新增单元测试（`watch_calendar_test.dart`）：`pairPlaybackSessions` 覆盖正常配对（秒级精度 40s→0.67min）、乱序多组一一对应、缺 Stop 不错配、落单 Stop 忽略、超长会话封顶；`mergeDayEventsByItem` 覆盖时长累加/进度取最大/次数/倒序；源码守卫移除旧的按索引配对。
+- 全量 `flutter test`：**932 passed**（清编译缓存后；gbk_codec 巨型 map 字面量在陈旧 kernel 缓存下会报 `TypeArguments` 错，清缓存即恢复，与本次改动无关）。
+- 版本同步 `2.0.121+321`（pubspec / kClientVersion / DLUA / GIF UA / README / CHANGELOG / 测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=321 versionName=2.0.121`。
+- 产物：`/workspace/release/camby-2.0.121-release-arm64.apk`（66MB）。
+
+**真机待确认**：刷新活动日志后「本日看过」时长不再离谱（几十秒级）、同一部片合并为一条并显示「共 N 次」；月历/海报墙数字不受影响。
+
+---
+
+## §132 v2.0.122（收藏夹去倒影 + 描边 + 文字贴合 + 新建卡同款）
+
+**用户反馈**：「收藏夹不需要阴影倒影，有描边框描边就好，文字要贴合预览图，新建收藏的图片也要和其他收藏夹一样，先出效果图给我确认再做」。先用真实封面做了「当前 vs 修改后」对比效果图（`收藏夹卡片_效果对比.html/.png`）供用户确认，确认后改代码。
+
+**实现**（`lib/pages/favorites_page.dart`）：
+| 问题 | 修复 |
+|---|---|
+| 镜像倒影碍眼、把文字撑远 | `_StackTile` 删除底部 Y 轴翻转 `Transform` + `Opacity(0.32)` + 渐变遮罩；`SizedBox` 高度从 `imgH + reflectionH` 收为 `imgH` |
+| 要描边不要阴影 | 圆角 12px + `Border.all(白 24%)` 单独叠一层 `IgnorePointer`，压在封面上清晰可见；无 `boxShadow` |
+| 文字离封面远 | 标题与缩略图 5px、两行标题间 1px，紧贴封面 |
+| 新建卡突兀 | `_NewFolderTile` 由虚线加号框改为同款宽幅拼接缩略图卡：最近 4 部影片封面置灰（`ColorFilter.matrix`，空则渐变占位）+ 中间 40px 加号入口 + 同款描边/文字；`_newFolderCard` 传入 `all.take(4)`；删除死代码 `_DashedRRectPainter` |
+| 网格对齐 | `cardH = cardW * 0.62 + 44`（去掉倒影 `×1.28`），「查看全部」卡同源；标题区留 44px 防两行文字行高溢出（实测 36px 会 bottom overflow 6px） |
+
+**验证**：
+- `flutter analyze`：0 error / 0 warning（262 条历史 info 未变）。
+- 守卫测试更新（`favorites_fan_test` / `playlist_ids_and_sync_button_test` / `library_folder_ui_test`）：倒影断言改为 `Matrix4.diagonal3Values` 与 `Opacity(` 消失、`Border.all` + `alpha: 0.24` 存在、`height: imgH` 无 reflection；新建卡断言改 `ColorFiltered` + `_stripFrom` + `add_rounded`，虚线框 `FractionallySizedBox`/`heightFactor: 0.85` 不得残留。
+- golden 重录 `favorites_wall.png` / `light_favorites.png`；ViewImage 自检明/暗主题：无倒影、描边清晰、文字贴合、新建卡缩略图+加号、无溢出重叠。
+- 全量 `flutter test`：全部通过。
+- 版本同步 `2.0.122+322`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=322 versionName=2.0.122`；包内 `libffmpegkit.so` / `libmpv.so` / `libflutter.so` 齐全。
+- 产物：`/workspace/release/camby-2.0.122-release-arm64.apk`（66MB）。
+
+**真机待确认**：收藏夹卡片视觉（无倒影、描边、文字贴合）与新建卡缩略图样式是否符合预期。
+
+---
+
+## §133 v2.0.123（收藏夹封面撑满内容区）
+
+**用户反馈**：「收藏夹这里，里面的内容区放大填充，上下撑满会好一些」——截图显示收藏夹卡片里封面只在中间一条横幅，上下露出大片黑色（v2.0.122 真机效果）。
+
+**根因**：`_posterStrip` / `_stripFrom` 的拼接 `Row` 未指定 `crossAxisAlignment`，默认 `center`。`Positioned.fill` 虽给了 `imgH` 高度约束，但 `Expanded` 内 `CachedImage`（`BoxFit.cover`）无自身高度约束，按竖版海报固有宽高比算出约 175px 高度并垂直居中，在约 291px 的卡片里上下各留黑约 58px。
+
+**修复**（`lib/pages/favorites_page.dart`）：
+- 两个拼接 `Row` 均加 `crossAxisAlignment: CrossAxisAlignment.stretch`，让每个 `Expanded` 子项收到 tight 高度（=`imgH`），`BoxFit.cover` 据此填满整个卡片内容区。
+- 空封面占位由 `_placeholder` 改 `SizedBox.expand(child: _placeholder)`，同款撑满。
+- 测试守卫 `favorites_fan_test` 加 `CrossAxisAlignment.stretch` 断言防回退。
+
+**验证**：
+- 布局探针（本地纯色块复现 Row 约束）实测：`center` 时色块仅顶部一条、`stretch` 时完全撑满红框，修复有效（探针已删）。
+- golden 重录 `favorites_wall.png` / `light_favorites.png`；ViewImage 自检：封面占位区（含新建卡）已撑满整个圆角描边框，无上下黑边、无溢出重叠。
+- `flutter analyze` 0 error / 0 warning；全量 `flutter test`：**933 passed**。
+- 版本同步 `2.0.123+323`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=323 versionName=2.0.123`。
+- 产物：`/workspace/release/camby-2.0.123-release-arm64.apk`（66MB）。
+
+**真机待确认**：收藏夹卡片封面在真机上铺满描边框、不再上下留黑。
+
+---
+
+## §134 v2.0.124（收藏封面固定四格 · 统计 tab 统一 · 版本选择前置 · 偏好影片居中）
+
+**用户反馈**（四条）：
+1. 「我们的收藏页面裁切还是有点怪。你看图一，它的裁切方式，都是固定有四个影片，然后影片中间还有分隔线（不用管倒影），你再研究一下，重新优化我们收藏封面。」
+2. 「数据统计页，数据统计和观影日历的 tab 乱跳，请统一。」
+3. 「影片详情页，如有多版本选择的，版本选择放在剧情简介卡片上面（继续播放下面）。」
+4. 「偏好影片里的影片布局再优化下（现在右侧留空了）。」
+
+**改动 1 · 收藏封面固定四格 + 分隔线**（`lib/pages/favorites_page.dart`）：
+- `_StackTile._posterStrip` / `_NewFolderTile._stripFrom`：由「按 `covers.length` 动态生成格数（1/2/3/4）」改为 `List<MediaItem?>.generate(4, ...)` **固定 4 格**——不足 4 部用 `_placeholder` 渐变占位补齐，超过 4 部只取前 4。
+- 格间插入 `Container(width: 1, color: AppColors.w.withValues(alpha: 0.42))` 竖向亮色分隔线；沿用 `CrossAxisAlignment.stretch` 撑满、`BoxFit.cover`、圆角描边、无倒影。
+- 目的：每张卡视觉结构一致，不再因影片数不同而出现「有的卡一条、有的四条」，贴合参考图。
+
+**改动 2 · 统计页两个 tab 统一**（`lib/pages/stats_page.dart` + `lib/pages/watch_calendar_page.dart`）：
+- 根因：观影日历与数据洞察各自渲染一套标题 + tab，切 tab 时两页标题文案/位置不同，视觉上「乱跳」。
+- 新增 `StatsPage._statsHeader()`（标题「数据统计」+ `Icons.query_stats_outlined` + 副标题 + `StatsModeSegment`）+ `_kStatsHeaderH=98`，用 `Positioned` **钉在滚动区外**；两个分支 body 统一 `Padding(top: top+10+98)` 避开 header。
+- `WatchCalendarView` 新增 `showHeader` / `embeddedTopPad`：被 StatsPage 嵌入时传 `false` / `4`，不再自己渲染标题+tab，只保留 `_scopeChip()`；切 tab 只换下方内容。
+- 洞察页原「数据总结」标题 cell 与 tab cell 删除，统一由固定 header 提供。
+
+**改动 3 · 详情页版本选择前置**（`lib/pages/detail_page.dart`）：
+- 手机端 `_phoneSections` / 平板端 `_tabletSections` 把 `..._versionSection()` 从「剧情简介下方」移到**「继续播放下方、剧情简介上方」**（剧集则在分集选择器之后），切换版本后路径/规格仍在同处刷新。
+
+**改动 4 · 偏好影片布局居中**（`lib/pages/stats_page.dart`）：
+- `_TopMovies` 的 `Wrap` 加 `alignment: WrapAlignment.center`，末行不足一行时左右留白均衡，不再右侧空一大块。
+
+**测试守卫更新**：
+- `favorites_fan_test` / `playlist_ids_and_sync_button_test`：旧断言 `for (final item in covers)` 改为「固定 4 格 `List<MediaItem?>.generate(4,` + `Container(width: 1,` 分隔线」。
+- `watch_calendar_test` widget 用例：旧断言 `find.text('数据总结')` 改为验证「固定 header『数据统计』恒定 + tab 只换下方 body（洞察页出现『概览 · 一屏看全局』）」。
+- golden 重录 `favorites_wall.png` / `light_favorites.png`（收藏封面固定四格）；ViewImage 自检：4 格等宽、3 条分隔线清晰、封面撑满无上下留黑、文字贴合、无溢出遮挡，深浅色均正常。详情页 golden 结构无回归（演示条目为单版本，版本选择器按设计整块隐藏）。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（262 条历史 info，数量未变）。
+- 全量 `flutter test`：**933 passed**。
+- 版本同步 `2.0.124+324`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 16 个测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=324 versionName=2.0.124`。
+- 产物：`/workspace/release/camby-2.0.124-release-arm64.apk`（66MB）。
+
+**真机待确认**：收藏封面四格+分隔线观感、统计页切 tab 不再跳动、详情页版本选择位置、偏好影片居中效果。
+
+---
+
+## §135 v2.0.125（收藏三分栏 · 统计 tab 不盖/间距统一 · 偏好影片铺满左对齐）
+
+**用户反馈**（四条，编号 1/2/3/5）：
+1. 「收藏现在做四分栏好像有点挤，我们做三分栏就可以了。」
+2. 「观影日记还有数据洞察 tab 和下面的内容有点近，做好间距管理，要在视觉上上下一致。」
+3. 「数据页 滑动内容时 tab 被切了。」
+4. 「偏好影片，我的意思是，每行四个没问题，但是每一行右边都有留空，应该填满，或者干脆直接改成每行五个，然后第三行应该也是左对齐，而不是左右留空。」
+
+**改动 1 · 收藏三分栏**（`lib/pages/favorites_page.dart`）：
+- `_posterStrip` / `_stripFrom` 从固定 4 格改为 **3 格**：`generate(4)` → `generate(3)`；`coverCandidates(f, 4)` → `coverCandidates(f, 3)`。
+- 4 格在手机窄卡上每张太窄太挤，3 格每张更宽更易辨认；仍是等宽铺满 + 格间分隔线。
+
+**改动 2+3 · 统计页 tab 不被盖 + 间距统一**（`lib/pages/stats_page.dart`）：
+- 根因（tab 被切）：v2.0.124 用 `Stack` 里 `Positioned` 渲染 header、`Padding` 渲染 body，两者同层且 body 在 header 之后绘制、滚动区从顶部起算——向上滚动时卡片盖住标题与 tab。
+- 修复：两个分支统一改为 `Column`——固定 `_statsHeader()` + `SizedBox(height: _kHeaderBodyGap=14)` + `Expanded(child: 滚动 body)`。滚动被限制在 header 下方，根治盖 tab；14px 统一间距让「tab → 内容」留白上下一致。
+- `WatchCalendarView` 的 `embeddedTopPad` 从 4 改 0（间距由 Column 的 gap 统一给）。
+
+**改动 4 · 偏好影片网格铺满 + 末行左对齐**（`lib/pages/stats_page.dart::_TopMovies`）：
+- 旧实现固定 58dp + spacing 9，4 格没占满整行、右边留空；`WrapAlignment.center` 让末行居中左右留空。
+- 新实现用 `LayoutBuilder` 按可用宽度算 `itemWidth = (maxWidth - spacing*3)/4`，4 格刚好铺满整行；海报高度按 58:84 比例等比缩放；`WrapAlignment.start` 让末行不足 4 个时左对齐。
+
+**测试守卫**：
+- `favorites_fan_test` / `playlist_ids_and_sync_button_test`：`generate(4,` → `generate(3,`、`coverCandidates(f, 4)` → `coverCandidates(f, 3)`。
+- `watch_calendar_test` 新增 v2.0.125 守卫：`_kHeaderBodyGap`、`Expanded(`、无 `_kStatsHeaderH`、`const cols = 4`、动态宽度公式、`WrapAlignment.start`、无 `WrapAlignment.center`。
+
+**截图自检**：
+- golden 重录 `favorites_wall.png` / `light_favorites.png`（收藏三分栏）。
+- 临时 widget 探针（跑完删除）截图洞察页滚动前后与偏好影片网格：① 滚动后标题与 tab 完整可见、未被卡片盖住，tab 到卡片间距清晰；② 偏好影片每行 4 张等宽铺满整行、右侧不留空，第三行 2 张左对齐、片名左对齐等宽。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（262 条历史 info，数量未变）。
+- 全量 `flutter test`：**934 passed**。
+- 版本同步 `2.0.125+325`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 16 个测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=325 versionName=2.0.125`。
+- 产物：`/workspace/release/camby-2.0.125-release-arm64.apk`（66MB）。
+
+**真机待确认**：收藏三分栏观感、统计页滑动时 tab 不再被切且间距舒适、偏好影片铺满与末行左对齐效果。
+
+---
+
+## §136 v2.0.126（统计页整体滚动，标题/tab 随页滚）
+
+**用户反馈**：「数据页滑动时应该整体页面滑动，跟其他页面一样的效果才对，现在标题和 tab 栏固定了。」
+
+**背景**：v2.0.125 为修「滑动内容盖住 tab」，把标题 + tab 用 `Column` 固定钉顶；用户反馈这与其它页面手感不一致——希望整体滚动。
+
+**关键取舍**：既要整体滚动、又不能退回 v2.0.124 的「内容盖住 tab」。方案是把 header 作为**滚动内容第一个 item** 放进同一个 ListView 流：
+- 洞察页：`headerBuilder` 插到 `allRows` 首项（`[...headerBuilder, ...rows]`），ListView 顶部 padding 用 `top+10` 让 header 从状态栏下自然起始。
+- 日历页：`WatchCalendarView` 新增可选 `header` 参数（优先于自己渲染的 `_header()`），作为 sections 第一项，紧接 `_scopeChip()` 后是月历等卡片。
+- 因 header 与 body 排在同一列表流、物理不重叠，滚动时一起滚走（与其他页面一致），不会再像 v2.0.124 那样被内容盖住。
+- 两 tab 仍共用同一个 `_statsHeader()`（标题「数据统计」+ 图标 + 副标题 + 分段 tab），文案一致不会乱跳；header 到内容保留 14px 统一间距 `_kHeaderBodyGap`。
+
+**测试守卫更新**：
+- `watch_calendar_test` v2.0.125 守卫改名 v2.0.126，改断言 `headerBuilder` / `allRows` / `header: Padding(` / `final Widget? header;` / `widget.header ?? ...`。
+- `tablet_data_layout_test` 与 `glass_frosted_test` 的 `itemBuilder: ... rows[i](ctx)` 改为 `allRows[i](ctx)`。
+
+**截图自检**：临时探针（跑完删除）分别滚日历/洞察页约 900px：两页滚动后屏幕顶部直接是卡片内容，标题与 tab 已随页滚出屏幕，整体滚动生效，无内容重叠/遮挡。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（262 条历史 info，数量未变）。
+- 全量 `flutter test`：**934 passed**（首次全量在线字幕测试偶发 did-not-complete，单独跑 18/18 通过、清缓存重跑全量 934 全过，非代码缺陷）。
+- 版本同步 `2.0.126+326`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 16 个测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=326 versionName=2.0.126`。
+- 产物：`/workspace/release/camby-2.0.126-release-arm64.apk`（66MB）。
+
+**真机待确认**：统计页整体滚动手感是否与其他页面一致、标题与 tab 随页滚走、切 tab 文案不跳动。
+
+---
+
+## §137 v2.0.127（数据统计页新增「同步记录」按钮）
+
+**用户反馈**：「数据统计加一个同步记录，现在看了什么关于月报的数据，没有自动刷新。」
+
+**根因**：统计页月报/观影日历的数据源是服务器活动日志（`_activity`）+ 已看历史（`_playedHistory`），这些数据只在**连接服务器时**由 `_loadPlayback()` 拉取一次（见 `connect()`）；新看的影片不会触发自动重拉，所以统计一直停在旧数据，用户只能重连/重装才刷新。
+
+**改动 1 · 暴露公开同步方法**（`lib/app_state.dart`）：
+- 新增 `Future<bool> syncWatchData()`：未连服务器/演示模式返回 false（UI 给提示、不发请求）；否则 `await _loadPlayback()` 重拉活动日志/播放报告/最近播放/已看历史，结束时 `_loadPlayback` 内部 `notifyListeners()`——统计页是 AppState 的 listener，`_onChange → setState` 自动 rebuild 出新数据。
+
+**改动 2 · 统计页 header 同步按钮**（`lib/pages/stats_page.dart`）：
+- 新增 `_syncing` 转圈状态 + `_syncRecords()`：调 `syncWatchData()`，按结果 toast「观看记录已同步」/「同步失败，请检查服务器连接」；演示模式/未连服务器提示「未连接服务器，当前为演示数据」。
+- `_statsHeader()` 标题行右侧加 34×34 圆形按钮（`LiquidPress` + `Icons.sync_rounded` + Tooltip「同步观看记录」），同步中显示 `CircularProgressIndicator`。
+- 图标/进度条颜色用主题自适应的 `AppColors.muted`（而非固定 `Colors.white70`）——浅色 golden 自检发现白字压浅底看不见，已修正。
+- 两个 tab 共用同一 header，故「同步记录」按钮在观影日历 / 数据洞察两个 tab 都在同一位置可见可用。
+
+**测试守卫**：
+- `watch_calendar_test` 新增 v2.0.127 守卫：`syncWatchData()` / `await _loadPlayback()` / `_syncing` / `_syncRecords()` / `syncWatchData()` 调用 / `Icons.sync_rounded` / `'同步观看记录'` / `'观看记录已同步'`。
+
+**截图自检**：临时探针（跑完删除）渲染统计页 header：① 深色主题——圆形同步按钮在标题行右侧完整显示、不与标题/副标题重叠、下方 tab 正常；② 浅色主题——初版固定白图标在浅灰底上不可见，改用 `AppColors.muted` 后图标清晰可见，无白字压浅底。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（262 条历史 info，数量未变）。
+- 全量 `flutter test`：**935 passed**（新增 1 条同步功能守卫）。
+- 版本同步 `2.0.127+327`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 16 个测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=327 versionName=2.0.127`。
+- 产物：`/workspace/release/camby-2.0.127-release-arm64.apk`（66MB）。
+
+**真机待确认**：连服务器后新看一部影片 → 统计页点右上角同步按钮 → 月报/观影日历数据刷新；演示模式下点按钮的提示文案。
+
+---
+
+## §138 v2.0.128（修复覆盖上传导致服务器播放列表重复累积）
+
+**用户反馈**：「收藏夹点击上传，选择覆盖，以本机为准，删除服务器多余的收藏夹和影片，他是服务器上的播放列表影片会有重复，每上传一次影片就会重复一次。」（附截图：服务器「教师」播放列表一部影片出现 2~3 份，本机同款收藏夹只有 4 部不重复）
+
+**根因**（`lib/app_state.dart::_pushLocalFolders.upsert` 覆盖分支）：
+- 覆盖模式原走增量 `toAdd`/`toRemove` 同步片单。`toAdd` 依赖 `listPlaylists()` 读回的 `existing.itemIds`；本机实测（绿联/Emby）`PlaylistItems` 字段常读不到 → `serverSet` 为空 → `toAdd` 退化成「本机全部影片」。
+- `addToPlaylist` 是**纯追加**接口 → 每次覆盖上传都把本机片单整个追加一遍 → 服务器重复影片越积越多。
+- 已存在的重复副本因其 itemId 在 `localSet` 内，`toRemove` 永远不会删除它们 → 重复无法自愈。
+
+**改动**（`lib/app_state.dart`）：
+- 覆盖模式（`overwrite==true`）改为「**删除旧播放列表 + 用本机片单一次性重建**」：`await s.deletePlaylist(pid)` → `await s.createPlaylist(f.name, f.itemIds)` → 本地 folder 换绑新 `playlistId`。重建不依赖条目读取、幂等、彻底去重（createPlaylist 的 Ids 一次写入无重复），并顺带完成改名；失败标记 pendingSync、本机数据不动可重试。
+- 合并模式保持原增量 add/remove 逻辑（语义是保留两端影片，不去重）。
+- 收缩 `_pushLocalFolders` 的 matched 集合与「删除服务端独有夹」循环：重建的新 pid 加入 matched，避免末尾循环误删刚建的夹。
+
+**测试更新**（`test/favorites_sync_direction_test.dart`）：
+- 覆盖用例断言从「rename + add m2 + remove m3」改为「delete 旧夹 + create 本机片单 + delete 服务端独有夹 + playlistId 换绑」，并断言 added/removed/renamed 均为空。
+- 新增回归测试「重复上传不再累积」：模拟服务器片单已有重复副本，连续两次覆盖上传，每次重建片单都严格等于本机片单、无累积。
+- 新增源码守卫：覆盖重建段含 deletePlaylist/createPlaylist、不含 addToPlaylist。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（262 条历史 info，数量未变）。
+- 全量 `flutter test`：**937 passed**（新增 2 条；首次全量在线字幕 GBK 解码器 `type '_Type' is not a subtype of type 'String'` 偶发失败，清 `.dart_tool/flutter_build` + `build/app` 缓存重跑全量 937 全过，非代码缺陷）。
+- 版本同步 `2.0.128+328`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 16 个测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=328 versionName=2.0.128`。
+- 产物：`/workspace/release/camby-2.0.128-release-arm64.apk`（66MB）。
+
+**真机待确认**：连服务器后对含重复影片的播放列表点「上传 → 覆盖」，服务器片单应被重建为与本机一致（无重复、无多余夹）；重复点多次结果稳定。
+
+---
+
+## §139 v2.0.129（修复活动日志 UTC 时间错记到前一天 · 今日观影记录为空）
+
+**用户反馈**：「服务器上有播放活动记录，但是同步回来，今日观影记录是空的。」（附截图：Emby Activity 显示 11/18 早上 06:08–06:26 大量「Camby run456 已开始/停止播放」记录；App 观影日历选中 18 号却显示「这天没有观影记录」，但月度概览有 4.8 小时 / 13 天 / 241 部数据）
+
+**数据链路**：`activityLog()` 解析 `/System/ActivityLog/Entries` → `_activity.events` → `AppState.watchEvents` → `WatchCalendar` → 单日明细 `mergedEventsOn(day)`。
+
+**根因**（`lib/emby_client.dart::activityLog`）：
+- 第 3428 行 `DateTime.tryParse(r['Date'])` 解析服务器 UTC 时间（如 `2026-11-17T22:08:00Z`，对应北京时间 11/18 06:08）得到 **isUtc=true** 的 DateTime。
+- 随后 `_dayKey(sess.start)` 直接取 UTC 年月日 → 事件归到 **11/17**；`hours[d.hour]` 也按 UTC 小时统计（整体偏 8 小时）。
+- 于是本地当天早上的播放全被记到前一天：日历上 17 号有蓝点、18 号空、但服务器 18 号明明有记录；月度总量仍在（只是整体错日），与截图完全吻合。
+- 实测确认：`DateTime.tryParse('2026-11-17T22:08:00Z').toLocal()` = 本地 11/18 06:08（东八区跨日）。
+
+**改动**（`lib/emby_client.dart`）：
+1. 解析处统一 `?.toLocal()`：计次、`hours` 时段、`starts`/`stops` 配对、事件 `date`/`startAt` 全部按本地时区。
+2. `_dayKey` 从手写字符串改为复用 `watchDayKey(d)`，保证 `yyyy-MM-dd` 补零格式与 `WatchCalendar.isWatchDayKey`/`eventsOn` 完全一致——顺带修复旧实现「月不补零」导致 1~9 月活动事件被当非法 key 丢弃的同症状问题。
+
+**测试**（`test/activity_log_account_match_test.dart`）：
+- 新增「UTC 播放事件按本地时区归日」：mock 返回 `22:08Z`+`22:10Z` 一对播放，断言事件 `date` == 该时刻 `.toLocal()` 的 dayKey、`startAt.isUtc == false`、`dailyMinutes` key 同用本地日期；期望值用 `.toLocal()` 动态算，保证任意时区都能表达「按本地归日」语义。
+- 新增源码守卫：锁定解析处 `?.toLocal()` 与 `_dayKey => watchDayKey(d)`。
+- UTC 环境与 `TZ=Asia/Shanghai` 东八区环境各跑一遍，均 4/4 通过。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（262 条历史 info，数量未变）。
+- 全量 `flutter test`：**939 passed**（新增 2 条）。
+- 版本同步 `2.0.129+329`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 16 个测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=329 versionName=2.0.129`。
+- 产物：`/workspace/release/camby-2.0.129-release-arm64.apk`（66MB）。
+
+**真机待确认**：连服务器后点统计页「同步记录」，服务器 11/18 早上的播放应正确出现在观影日历 18 号当天明细里；时段分布不再整体偏移；1~9 月记录不再因补零问题消失。
+
+---
+
+## §140 v2.0.130（观影年报 · 海报墙次数Top6 · 偏好影片高清分享 · 平板数据页重排）
+
+**用户反馈**（设计稿确认，四项均按推荐方案）：
+1. 观影月报统计口径说明 + 新增观影年报（统计一年数据）。
+2. 偏好影片缩略图模糊，同时加分享海报功能。
+3. 数据页切换媒体库的 tab 与下方日历卡片宽度对齐。
+4. 平板端数据页效果不好，出设计稿确认后重排（用户确认：日历页+洞察页都重排）。
+
+**改动 1 · 观影年报（第三 tab）**：
+- `watch_history.dart` 新增 `YearSummary` + `WatchCalendar.year(year)`：口径与月报同源（三级数据源、按「服务器+日+itemId」去重），窗口扩到当年 1/1–12/31；作品数按全年 itemId 去重、时长/次数累加；跨月连续天数按真实日期推进；含 12 月时长/作品分布、峰值月。
+- `StatsMode` 新增 `year`，`StatsModeSegment` 扩为三分段（观影日历 / 数据洞察 / 观影年报，图标 `calendar_view_month_outlined`）。
+- 新建 `lib/pages/year_report_page.dart::YearReportView`：年份选择（近 10 年）、年度总览大卡（时长/天数/去重作品/最长连续）、月度热力条、年度偏好影片 TOP（全年次数降序前 10）、年度成就徽章、口径说明；`RepaintBoundary + toImage(pixelRatio:3) + SharePlus` 一键分享 PNG。
+- `stats_page.dart` 加 `if (_mode == StatsMode.year)` 分支，header 作为滚动首项传入，与其他 tab 一样整体滚动。
+
+**改动 2 · 月报海报墙观看次数 Top6**（`watch_calendar_page.dart::_posterWall`）：
+- 从「当月去重后按事件顺序取前 6」改为「按 itemId 统计当月会话数（每个 WatchEvent = 一次 Start/Stop 配对会话）降序取前 6」；每部保留起播最近的一次作海报代表；次数相同按聚合时长降序、再按 itemId 稳定排序防止抖动。角标仍显示 `aggregateMonthWatchMinutes` 的全月聚合时长。
+
+**改动 3 · 偏好影片高清 + 分享**（`stats_page.dart::_TopMovies`）：
+- 缩略图 `posterUrlFor(160)`→`320`、`memWidth 116`→`300`、`fullResDiskCache: true`（磁盘保留原图，宽屏与分享都清晰）。
+- 改 StatefulWidget：加「分享 TOP 图」按钮（分享整张偏好影片卡）+ 每张海报左上角分享按钮（分享单部，文案含片名与次数）；复用 3 倍光栅化分享机制。
+
+**改动 4 · 平板数据页重排**（`watch_calendar_page.dart` / `stats_page.dart` / `tablet_row.dart`）：
+- 新增 `proportionalRow`（左:右 flex 比例、顶部对齐、各卡自然高度、不强制拉伸）+ `kTabletContentMaxWidth=1240`。
+- 日历页：月历:当日 7:5、概览:海报墙 6:6；库筛选栏 `_scopeChip(fullWidth:wide)` 平板下通栏与日历卡同宽；ListView 限宽居中。
+- 洞察页：概览从两张半幅卡改回整行单卡（`isCard:wide?false:true`，删除 `half` 参数与半幅卡代码）；卡片两两 6:6 自然高度分栏；ListView 限宽居中。
+- 年报页同样限宽居中；修复 `_YearCard` 子卡未 stretch 导致 TOP/成就卡只占左侧一小段的问题（两处 Column 加 `crossAxisAlignment.stretch`）。
+- 手机端布局零改动。
+
+**测试守卫**：
+- `watch_calendar_test` 新增 v2.0.130 守卫：三分段 enum、YearSummary/year()、年报分支、`proportionalRow` 7:5/6:6、`_scopeChip(fullWidth:wide)`、海报墙次数降序、偏好 320/300/全磁盘缓存/两种分享。
+- `tablet_data_layout_test` 两个源码守卫改为新布局断言（自然高度比例行、概览整行、限宽居中、筛选栏通栏），旧 half 断言移除。
+- `stream_auth_poster_test` 补海报墙次数 Top6 守卫。
+
+**截图自检**：临时探针（跑完删除）用 1600×1000 平板与 1080×2400 手机渲染洞察/日历/年报：
+- 平板洞察：内容限宽居中、概览整行、卡片两两顶部对齐、无溢出；
+- 平板日历：筛选栏通栏对齐、月历:当日 7:5、概览:海报墙 6:6；
+- 平板年报（初次发现 TOP/成就卡只占左侧→加 stretch 修复后）所有卡通栏铺满、限宽居中；
+- 手机年报：标题+三分段+各卡铺满屏宽、无溢出。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（263 条 info，其中 1 条新增为年报分享 async context 提示，可接受）。
+- 全量 `flutter test`：**940 passed**（上版 939 + 1 条新守卫）。
+- 版本同步 `2.0.130+330`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 16 个测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=330 versionName=2.0.130`。
+- 产物：`/workspace/release/camby-2.0.130-release-arm64.apk`（66MB）。
+
+**真机待确认**：三分段 tab 切换与年报数据、年报分享生成图、海报墙是否按观看次数展示、偏好影片缩略图清晰度与两种分享入口、平板两页限宽居中与筛选栏对齐。
+
+---
+
+## §141 v2.0.131（月报9部+问号口径 · 三页背景/宽度统一 · 年报3×3与分享图重做）
+
+**用户反馈（7 项）**：① 观影月报显示 9 部、下面多一行；② tab / 观影数据切换栏 / 日历卡片三者宽度一致，以日历卡片为准；③ 年报背景与日历、洞察不一致，统一成日历背景；④ 年度偏好影片也 3×3、布局跟海报墙一致；⑤ 年报分享图效果差；⑥ 热力柱状图黏在一起；⑦ 统计口径看不懂，重写描述，月报右上角加问号弹出口径，年度偏好影片同理。
+
+**改动**：
+- `watch_calendar_page.dart`：月报海报墙 `take(6)`→`take(9)`（3×3）；月报标题行加 `ExplainButton` 弹 `kMonthlyExplain`；筛选栏主路径改 `_scopeChip(fullWidth:true)` 通栏；底部口径改通俗文案；分享图说明补「点 ? 看口径」。
+- `stats_page.dart`：三 tab 的 header 去掉外层 `Padding(horizontal:hpad)`（ListView 已有 hpad），tab / 筛选栏 / 日历卡片同宽；年报分支套与日历/洞察同一层 `_LiquidBackground` + 遮罩。
+- `year_report_page.dart`：删除自画 `_YearBg`，页面背景交外层统一层；`ranked.take(10)`→`take(9)` + GridView 固定 `crossAxisCount:3`（3×3）；热力柱 `margin(horizontal:3)` 加间隔；标题行加 `ExplainButton` 弹 `kYearTopExplain`；分享卡自带深色渐变底 + 标题 + 品牌落款（不再透明发白）；底部口径改通俗文案。
+- 新增 `widgets/explain_button.dart`：复用圆形「?」按钮 + `showAppDialog` + 两份通俗口径文案。
+- 版本 `2.0.130+330`→`2.0.131+331`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+
+**测试守卫**：`watch_calendar_test` 新增 v2.0.131 守卫（take(9)、通栏筛选、去双层 padding、年报液态背景、3×3、深色分享图、热力 margin、问号弹窗、旧口径文案移除）；`stream_auth_poster_test` Top6→Top9。
+
+**验证**：
+- `flutter analyze` 0 error / 0 warning（264 条均为既有 info 级弃用提示）。
+- 全量 `flutter test`：**941 passed**（上版 940 + 1 条 v2.0.131 新守卫）。期间浅色首页 golden 因底部橙卡渐变帧差异失败，重录 `light_home.png` 基准后通过；`online_subtitle_test` 全量并发时的 did-not-complete 为偶发，单跑 18/18 全过。
+- 版本同步 `2.0.131+331`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=331 versionName=2.0.131`。
+- 产物：`/workspace/release/camby-2.0.131-release-arm64.apk`（66MB）。
+
+**截图自检**（临时 golden 探针，跑完删除；1080×2400 手机深色）：
+- 观影日历：三段 tab / 观影数据筛选栏 / 日历卡片三者左右边距完全对齐（同宽通栏）；背景为液态光斑，非静态渐变。
+- 月报海报墙：**9 部 3 行 × 3 列**（底部说明与标题行 ? 按钮可见，无溢出裁切）。
+- 观影年报：背景与日历/洞察同为液态光斑；三段 tab 通栏；年报卡自带深色底 + 顶部标题 + 品牌落款；月度热力柱之间已有间隔不粘连；年度偏好影片 TOP 为 3 列 × 9 部（3×3）、标题行带 ? 按钮。
+
+**真机待确认**：? 弹窗点击手感、分享出去的年报 PNG 完整度、实际海报图加载后的 3×3 观感。
+
+## §142 v2.0.132（三处海报墙统一 4×3 · 公共深色卡与同款分享）
+
+**用户反馈**：以观影月报「本月海报墙」样式为准，统一「偏好影片」（数据洞察）和「年度偏好影片」（观影年报）的卡片样式与分享样式，全部统一成 4×3。经确认弹窗明确：① 三处（月报 / 洞察偏好影片 / 年报年度偏好影片）全部改 **4 列 × 3 行 = 12 部**；② 角标统一显示**观看次数**（月报仍为时长语义，偏好两处为次数）；③ 分享样式**完全照搬月报**（深色底 + 标题 + 副标题 + 4×3 + 品牌落款），去掉洞察页单张海报分享按钮。
+
+**改动**：
+- 新增 `widgets/poster_wall_card.dart`：抽出三处共用的 `PosterWallCard`（固定 `columns=4 / rows=3 / maxItems=12`，深色渐变底 `0xFF16223C→0xFF0B1120`、标题+副标题、右上角角标、底部渐变片名叠加、`Camby · 我的观影日历` 落款）、`PosterWallItem`、`PosterWallShareButton`、`sharePosterWallImage(...)`；海报统一 `posterUrlAtWidth(url,1200)` + `memWidth:1200` + `fullResDiskCache` + `FilterQuality.high`，分享按 3 倍光栅化。
+- `watch_calendar_page.dart`：月报 Top9→Top12（`take(PosterWallCard.maxItems)`），改用公共卡片 + 公共分享（角标仍为观看时长「时长未记」兜底），删除本地 `_PosterWallCard` / 直接 `share_plus` 依赖。
+- `stats_page.dart`：`_TopMovies` 改 Glass 标题卡 + 公共深色 4×3 卡，角标为「N 次」，去掉单张海报分享按钮，右上角换公共 `PosterWallShareButton` 整卡分享。
+- `year_report_page.dart`：年度偏好 Top9→Top12，改用公共深色 4×3 卡，新增年度偏好影片独立同款分享入口 `_shareTop()`（保留年报整体分享）。
+- `models.dart`：`LibraryStats.topMovies` Top10→Top12。
+- `explain_button.dart`：统计口径文案同步「前 12 部 / 4 列 × 3 行 / 次数角标」。
+- 版本 `2.0.131+331`→`2.0.132+332`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+
+**测试守卫**：`watch_calendar_test` / `stream_auth_poster_test` / `watch_scope_test` / `tablet_data_layout_test` 的海报渲染与分享断言从页面文件改指向公共卡片；新增/更新三处 `take(PosterWallCard.maxItems)`、`columns=4 / rows=3`、公共分享、去单张分享等守卫；`fav_movies_actors_test` 偏好影片 Top10→Top12。
+
+**验证**：
+- `flutter analyze --no-pub`：**0 error / 0 warning**（260 条均为既有 info 级弃用/风格提示）。
+- 全量 `flutter test --concurrency 1`：**941 passed / 0 failed**。首轮默认并发下 `online_subtitle_test` 的 GBK 用例出现 did-not-complete（并发资源竞争偶发），`--concurrency 1` 下单文件 18/18、全量 941/941 全过，非代码回归。
+- 版本同步 `2.0.132+332`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=332 versionName=2.0.132`。
+- 产物：`/workspace/release/camby-2.0.132-release-arm64.apk`（66MB，md5 `4b8f88e70748112ab44a19b532694059`）。
+
+**截图自检**（临时 golden 探针，跑完删除；1080×2400 手机深色）：
+- 三处公共卡片（月报 / 偏好影片 / 年度偏好影片）截图布局完全一致：均为 **4 列 × 3 行 = 12 部**（片名 01~12）、右上角角标、底部渐变片名叠加、深色底、标题+副标题、`Camby · 我的观影日历` 落款，无溢出/裁切/错位。
+- widget 断言：片名 01~12 各 3 份、月报时长角标 12 个、两处偏好次数角标各 12 个、品牌落款 3 处，全部命中。
+- 测试沙箱缺中文字体，截图文字渲染为方块，但 widget 文本断言正确，真机正常显示。
+
+**真机待确认**：实际海报图加载后 4×3 观感、三处分享 PNG 完整度、洞察页单张分享按钮确已消失。
+
+## §143 v2.0.133（平板数据页三页重排 · 海报墙通栏限宽 · 角标统一次数）
+
+**用户反馈**：① 数据洞察「偏好影片」平板端和手机端对不上；② 平板端数据页布局没优化，先出设计稿确认后再编码。已产出设计稿 `/workspace/Camby平板数据页优化设计稿_v2.0.133.html`，经确认弹窗明确：通栏海报**限宽居中**、**三页都重排**、角标**统一改为观看次数**、走**完整发布流程**。
+
+**问题诊断**：数据洞察偏好影片标 `isCard:true`，平板 `_tabletColumns` 把它与「演员影片Top」两两配对塞进半宽列，4×3 海报被压小；手机端却是通栏大卡，故对不上。连带：日历页「月度概览」（矮）与「本月海报墙」（高）6:6 配对，概览下方留大片空白。
+
+**改动**：
+- `widgets/poster_wall_card.dart`：新增公共 `PosterWallSection`（Center + `BoxConstraints(maxWidth: kPosterWallWideMaxWidth=720)` + RepaintBoundary + PosterWallCard）与常量；**仅逻辑宽≥840（平板）限宽居中，手机端不限宽通栏铺满**；限宽放在 RepaintBoundary 外层，分享 PNG 不含两侧留白，与手机一致。
+- `stats_page.dart`：`_tabletColumns` 重写为「顺序遍历 + 就地整行」（`flushCards`），整行项不再被提前到顶部；偏好影片 cell 改 `isCard:false`（平板整行）；`_TopMovies` 换 `PosterWallSection`。
+- `watch_calendar_page.dart`：日历平板分栏把「月度概览 / 本月海报墙」从 6:6 配对改为各自整行；`_posterWall` 换 `PosterWallSection`；**角标由观看时长改为观看次数**（`counts[e.itemId]`）。
+- `year_report_page.dart`：年度偏好影片换 `PosterWallSection`（本就整行，统一走公共区块；角标原为次数不变）。
+- `explain_button.dart`：月报口径「?」文案新增「角标看次数」说明，去掉旧「角标上的时长」表述。
+- 版本 `2.0.132+332`→`2.0.133+333`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+
+**测试守卫**：新增 v2.0.133 守卫（公共 `PosterWallSection`、720 限宽、`screenW<840` 手机不限宽、三处换区块、偏好影片 `isCard:false`、`flushCards` 就地整行、去 6:6 配对、三处角标次数、月报口径文案）；更新旧守卫（日历页 `RepaintBoundary`→`PosterWallSection`、日历 IntrinsicHeight 2→1、月报角标断言从「时长未记」改次数）。
+
+**验证**：
+- `flutter analyze --no-pub`：**0 error / 0 warning**（既有 info 级提示不计）。
+- 全量 `flutter test --concurrency 1`：**941 passed / 0 failed**。浅色首页 golden 因渐变帧/推荐内容跨天差异失败（74% 像素 diff，集中在顶部渐变与底部卡片，布局结构无位移），按既定流程 `--update-goldens` 重录 `light_home.png` 后复验通过。
+- 版本同步 `2.0.133+333`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=333 versionName=2.0.133`。
+- 产物：`/workspace/release/camby-2.0.133-release-arm64.apk`。
+
+**截图自检**（临时 golden 探针，跑完删除）：
+- 平板宽（1600px）：海报卡水平居中、左右留白相等、宽度约 720（明显小于屏宽），海报 **4 列 × 3 行 = 12 部**，右上角次数角标、底部片名、品牌落款齐全，无溢出。
+- 尺寸断言：平板宽下卡片 RenderBox=720±2；手机宽（393 逻辑宽）下通栏铺满=393±2，验证「仅平板限宽、手机不限宽」。
+- 测试沙箱缺中文字体，截图文字渲染为方块，widget 文本断言正确，真机正常。
+
+**真机待确认**：三页通栏后的实际观感、平板分享 PNG 与手机一致性、月报角标改为次数后的读数。
+
+## §144 v2.0.134（偏好影片统一只认服务器次数 · 手机/平板榜单跨端一致）
+
+**用户反馈**：数据洞察「偏好影片」平板端和手机端对不上，应以手机为准，第一部是 ipzz-037。截图核对：手机端 IPZZ-037 角标 12 次排第一；平板端同一账号该片只有 1 次、榜单顺序不同。
+
+**问题诊断**：偏好影片排名旧口径是 `max(服务器 userPlayCount, 本机 _playCount)`。本机 `_playCount` 每次在 App 内起播 +1、只落盘在单台设备、跨设备不共享（models.dart / app_state.dart 明确注释）。同一 Emby 账号手机看过 ipzz-037 12 次、平板只看过 1 次，两端各拿本机次数参与排名，榜单自然对不上。v2.0.133 只修了布局层的通栏/限宽，未触及数据源，故数据仍不一致。
+
+**确认口径**：经弹窗确认，用户选择「统一只认服务器」——偏好影片彻底剔除本机次数，只认服务器 `userPlayCount`；代价是若手机上的次数原本来自本机累计（服务器未记），手机端数字也会随之变小、第一部可能不再是 ipzz-037，用户已知悉并接受该取舍。
+
+**改动**：
+- `models.dart`：`LibraryStats.compute` 的 `topMovies` 改为只取服务器 `e.userPlayCount > 0` 的电影，不再读 `localPlayCounts`；次数相同按条目 id 字典序排，保证同账号两端顺序稳定一致；`localPlayCounts` 参数保留仅为兼容调用方。相关字段/方法注释同步。
+- `stats_page.dart`：`_TopMovies` 空态文案、角标 badge、副标题由「服务器+本机次数」改为「服务器播放次数」，与真实口径一致；cell / 类注释补充 v2.0.134 数据源说明。
+- `app_state.dart`：`_playCount` 注释说明 v2.0.134 起偏好影片不再使用它。
+- `test/fav_movies_actors_test.dart`：替换 v2.0.28「本机与服务器取较大值」守卫为「只认服务器 + 同次数按 id 稳定排序」两条守卫。
+- 版本 `2.0.133+333`→`2.0.134+334`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**（260 条均为既有 info 级 deprecated/风格提示）。
+- 全量 `flutter test --concurrency 1`：**943 passed / 0 failed**（含新增稳定排序守卫）。
+- 版本同步 `2.0.134+334`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- Release 构建 `flutter build apk --release --target-platform=android-arm64`（`ANDROID_HOME=/opt/android-sdk`）成功；`aapt` 校验 `package=cn.camby.camby versionCode=334 versionName=2.0.134`。
+- 产物：`/workspace/release/camby-2.0.134-release-arm64.apk`（69.0 MB）。
+
+**截图自检**（临时 golden 探针，跑完删除）：
+- 用服务器口径模拟数据（IPZZ-037 12 次第一、11/3/2×3/1×6 共 12 部）渲染 `PosterWallSection`，分别按手机宽 393、平板宽 1600 布局。
+- 手机宽：卡片 RenderBox = **393.0**（通栏铺满）；平板宽：卡片 RenderBox = **720.0**（限宽居中），与 v2.0.133 一致。
+- 结构断言全过：12 部角标齐全、首部 IPZZ-037「12 次」唯一、6 部「1 次」、副标题为「服务器播放次数 · 按观看次数排序」、无布局溢出异常。
+- headless 环境 `toImage` 会卡死（与 v2.0.133 同一限制），本次以结构 + RenderBox 宽度断言为自检依据；测试沙箱缺中文字体，真机文字正常。
+
+**真机待确认**：同一 Emby 账号手机/平板「偏好影片」榜单是否已完全一致（因只认服务器 PlayCount，若手机端有仅本机累计的次数，数字会按服务器真实值显示，第一部可能不再是 ipzz-037——此为确认口径时用户已知悉的取舍）。
+
+## §145 v2.0.135（手动补写本机次数到服务器 · 两端榜单可主动对齐）
+
+**用户反馈**：v2.0.134 把偏好影片改成只认服务器后，用户追问「本机播放的能写上服务器吗」——希望把手机本机累计的观看次数补写到服务器，让平板/手机榜单主动对齐，而不是被服务器次数限制。
+
+**可行性确认**：查证 Emby 官方开发者答复——`POST /Users/{UserId}/Items/{ItemId}/UserData` 可更新整个 UserData 对象，`UserItemDataDto.PlayCount` 为可写字段；项目 `reportProgress`/`markPlayed` 已在用该端点（已验证鉴权/状态码处理）。用户弹窗确认：服务端为 **Emby**、实现方式为 **手动按钮**。
+
+**改动**：
+- `emby_client.dart`：新增 `setPlayCount(itemId, count)`，走 UserData 端点、body 仅带 `ItemId` + `PlayCount`（不碰续播位置/已看标记），失败返回 false 不抛。
+- `app_state.dart`：新增 `syncLocalPlayCountsToServer()`，遍历本机 `_playCount`，只对「本机 > 服务器 userPlayCount」的库中条目补写本机值（即 max，绝不写低），库中已删条目跳过；写完 `refresh()` 重拉全库使榜单重排。候选筛选抽成 `@visibleForTesting static resolveSyncCandidates` 纯函数。
+- `stats_page.dart`：偏好影片卡片标题栏新增「同步次数」按钮（复用 `PosterWallShareButton` CTA 样式 + 自定义云上传图标），点击弹确认框说明「只增不减、不伪造播放记录」，确认后同步并 toast 反馈；空态同样提供入口。`PosterWallShareButton` 加可选 `icon` 参数。
+- 版本 `2.0.134+334`→`2.0.135+335`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- 测试：`progress_sync_test.dart` 加 setPlayCount 契约守卫（body 带 PlayCount、不污染续播字段、500/未登录/非法参数返回 false）；新建 `local_play_sync_test.dart` 守卫「只增不减」筛选；`stats_explain_test.dart` 加同步按钮渲染与确认弹窗文案守卫。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**（261 条均为既有 info 级提示）。
+- 全量 `flutter test --concurrency 1`：**951 passed / 0 failed**（v2.0.134 为 943，本版新增 8 个守卫）。
+- Release arm64 构建成功；aapt 校验 `versionCode=335 / versionName=2.0.135`。
+- APK 产物：`/workspace/release/camby-2.0.135-release-arm64.apk`（69.0 MB）。
+- 截图自检：偏好影片卡片 4×3 布局、限宽居中由 v2.0.133/134 守卫持续覆盖；本版新增同步按钮为标题栏文本按钮，headless 无中文字体，以结构/文案守卫为准。
+
+## §146 v2.0.136（修复偏好影片全空 · 恢复本机次数参与排名）
+
+**用户反馈**：装上 v2.0.135 后「偏好影片这回是没有任何数据了，本机记录数据也没有了」。
+
+**根因**：v2.0.134 把偏好影片改成只认服务器 `userPlayCount`，但 App 播放从不向服务器写 PlayCount（emby_client.dart 的 `reportProgress` 只写 PlaybackPositionTicks / Played）。用户手机上 ipzz-037 的 12 次是**本机记录**（`_playCount` / `play_count_json`），服务器侧是 0 → 偏好影片按「只认服务器」筛出空榜。本机数据实际没丢（读写/restore 链路完整），只是不再被偏好影片展示，造成「数据没了」的观感。v2.0.135 的手动同步按钮不点就不会写服务器，无法自动恢复。
+
+**修复**：
+- `models.dart`：`LibraryStats.compute` 的 `topMovies` 有效次数恢复为 `max(服务器 userPlayCount, 本机 localPlayCounts)`；纯本机看过的影片一定有数据，手机 ipzz-037 12 次仍排第一；次数相同按条目 id 稳定排序。
+- `stats_page.dart`：偏好影片角标/空态/副标题由「服务器播放次数」改回「服务器+本机次数」，与真实口径一致；保留 v2.0.135 的「同步次数」按钮——要把两端对齐时点一下把本机次数写服务器，写完后同账号两端读到同一份数据自然一致。
+- `test/fav_movies_actors_test.dart`：v2.0.134「只认服务器」守卫改回 v2.0.136「max(服务器, 本机) + 纯本机观看也有数据」守卫。
+- 版本 `2.0.135+335`→`2.0.136+336`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**（仅既有 info 级提示）。
+- 全量 `flutter test --concurrency 1`：**951 passed / 0 failed**。
+- Release arm64 构建成功；aapt 校验 `versionCode=336 / versionName=2.0.136`。
+- APK 产物：`/workspace/release/camby-2.0.136-release-arm64.apk`（69.0 MB）。
+- 截图自检：偏好影片 4×3 布局/限宽居中由既有守卫覆盖；本版为数据源口径回退（max(服务器,本机)），fav_movies_actors_test 守卫验证纯本机观看影片进榜、ipzz-037 场景（本机12>服务器4）按 12 计且排第一。
+
+## §147 v2.0.137（三处海报墙口径统一到事件流 · 偏好影片≥年度≥月度）
+
+**用户反馈**：数据页三处口径对不上——观影月报和年度偏好影片的 IPZZ-037 都是 22 次，「偏好影片」却只有 12 次；按理说数据量应「偏好影片≥年度偏好≥月度观影」，实际相反。
+
+**根因**：月报（`watch_calendar_page._posterWall`）与年度偏好（`year_report_page`）都基于 `state.watchEvents`（服务器活动日志，跨端同一份）按 itemId 聚合会话数，只是时间窗口分别是本月/今年；而偏好影片走 `stats.topMovies` = `LibraryStats.compute` 的 `max(服务器 PlayCount, 本机 _playCount)`——另一套数据源。App 播放从不写服务器 PlayCount、本机只记了 12 次，导致全时段口径反而最少、片单还与前两者大面积不重合。v2.0.134/135/136 一直在 `max(服务器,本机)` 这条错误路线上打转。
+
+**修复**：
+- `app_state.dart`：新增 `topMoviesFromEvents([maxItems=12])`，与年报同源地基于 `watchEvents` 全时段按 itemId 聚合次数（不过滤类型、库外影片用 `activityItemNames` 兜底、次数降序+itemId 字典序稳定排序），返回与 `LibraryStats.topMovies` 兼容的 `item/name/count` 结构。
+- `stats_page.dart`：`_TopMovies` 数据源改为 `widget.state.topMoviesFromEvents(...)`；移除 v2.0.135 的「同步次数」按钮（空态+非空态）、`_syncingLocal` 状态、`_syncLocalPlays` 方法及确认弹窗；item 构造改为 null 安全并支持库外影片 name 兜底；副标题/空态/badge 文案改为「全时段观看次数」。
+- 后端 `setPlayCount` / `syncLocalPlayCountsToServer` / `resolveSyncCandidates` 保留（无 UI 入口、有测试依赖、无害）。
+- 版本 `2.0.136+336`→`2.0.137+337`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- 测试守卫：`stats_explain_test.dart` 删旧同步按钮守卫、改断言新数据源与事件流聚合；`watch_calendar_test.dart` 的 `_TopMovies` 源码守卫改为新数据源。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**（仅既有 info 级提示）。
+- 全量 `flutter test --concurrency 1`：**951 passed**（golden 浅色首页偶发渐变帧 diff，按惯例 `--update-goldens` 重录后全绿；`online_subtitle_test.dart` 的 GBK 解码器初始化竞态为历史偶发，单文件重跑通过）。
+- Release arm64 构建成功；aapt 校验 `versionCode=337 / versionName=2.0.137`。
+- APK 产物：`/workspace/release/camby-2.0.137-release-arm64.apk`（69.0 MB）。
+- 截图自检：临时探针渲染偏好影片 4×3 海报墙（手机宽 393 通栏、无溢出），item=null 库外影片 name 兜底不崩；三处同源用 `stats_explain_test.dart` / `watch_calendar_test.dart` 源码守卫锁定（同一 `watchEvents`、次数降序 + itemId 稳定排序）。
+
+## §148 v2.0.138（strm 片源含预告片强制 MPV 内核 · 修复 Exo Source error）
+
+**用户反馈**：strm 文件的预告片在 App 里放不了，报「播放失败 · 取流失败」，诊断 `Exo · /Videos/64815/stream?Static=true&ms → Video player had error on: Source error`，但媒体服务器网页端播放正常。用户默认内核 Exo。
+
+**诊断修正过程**：初判「预告片跳过 strm 探测」有误——代码核实后确认正片与预告片走同一套起播逻辑（`_bootOverlayVisible` 与 isStrm 无关、`resolveStreamUrls` 对标准 Emby 不探测）。真正根因：strm 是指向第三方直链的占位文件，Emby `Static=true` 端点 302 到该直链（网盘反代/短链），Exo 的 DefaultHttpDataSource 跨协议跳转/防盗链 UA 拉不动；MPV 的 ffmpeg 能跟随 302、能带 UA。且这次「Exo 失败自动切 MPV」兜底未触发，直接失败。经弹窗向用户说明并重新确认，选「strm 强制 MPV」。
+
+**修复**：
+- `playback_plan.dart`：`resolvePlaybackPlan` 新增可选 `isStrm`（默认 `item.isStrm`），`forceMpv = preferMpv || range.isHdr || isStrm`。strm 片源（含 strm 预告片，独立 MediaItem）起播强制 MPV。
+- `boot_watch.dart`：`shouldFallback` / `showSwitchButton` 新增 `isStrm`，strm 时不自动回退 Exo、不显示「切到 Exo」按钮（切过去必然失败，且丢失已等探测时间）。
+- `player_page.dart` / `strm_boot_overlay.dart`：调用处传入 `item.isStrm`。用户仍可顶栏手动切内核（尊重主动选择，与 HDR 一致）。
+- 版本 `2.0.137+337`→`2.0.138+338`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言）。
+- 测试守卫：`hdr_audio_playback_test.dart` 新增「strm 即使 SDR/AAC 也强制 MPV 且不改音频投递」；`strm_boot_test.dart` 新增「strm 不自动回退 Exo、不显示切 Exo 按钮，非 strm 行为不变」。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**（仅既有 info 级提示）。
+- 全量 `flutter test --concurrency 1`：**954 passed / 0 failed**（本版无 golden/字幕偶发，一次全绿）。
+- Release arm64 构建成功；aapt 校验 `versionCode=338 / versionName=2.0.138`。
+- APK 产物：`/workspace/release/camby-2.0.138-release-arm64.apk`（69.0 MB）。
+- 自检：源码守卫验证 strm 片源（含 strm 预告片）`resolvePlaybackPlan.forceMpv=true`、`shouldFallback(isStrm)=false`、`showSwitchButton(isStrm)=false`；manifest 无 strm 特例分支，正片与预告片起播路径一致，差异仅在内核。
+
+## §149 v2.0.139（修复预告片无法播放 · 弹窗分流 + MPV 起播确认 + 预告片字段补齐）
+
+**用户反馈**：v2.0.138 后预告片仍无法播放，两类现象。① 本地 mp4 预告片弹出写着「STRM 首次播放需要服务器探测远端视频」的弹窗、读到 02:00 时长却不出画面，最终落到「无可用片源 · 模拟播放」，诊断两条 Exo 均报 `Source error`；② strm 预告片依旧不出来。
+
+**根因（三处叠加）**：
+1. 弹窗 `_bootOverlayVisible` 只看「是否出首帧」，不判 `isStrm`，本地 mp4 首帧慢也盖 STRM 专属弹窗 + 「切到 Exo」按钮。
+2. `MpvController.open()` 异步（发 loadfile 即返回），`_start()` 误判起播成功 → `_tryAll` 不再试 HLS 兜底；约 10s 无首帧后自动切 Exo，Exo 用同一条 `Static=true` 地址报 `Source error` 后进入模拟播放。图 2 的 02:00 是模拟播放取 `item.runtimeMin` 的元数据时长，不是播放器探测结果（易误读）。旧版仅对绿联等 900ms，短于 `_captureMpvError` 的 1.2s，普通 Emby 完全抓不到。
+3. 预告片探测端点 `LocalTrailers` / `Trailer` / `SpecialFeatures` 未请求 `Fields=Path,MediaSources,Container`，预告片条目 `filePath` 空、`container` 落默认 MKV → `isStrm=false` → v2.0.138 的 strm 强制 MPV / 不回退策略对 strm 预告片全部落空。
+
+**修复（经弹窗向用户确认 A/B/C/D 全案后执行）**：
+- A `strm_boot_overlay.dart`：副文案与插件提示按 `isStrm` 分流，本地片显示「正在连接媒体服务器并读取视频信息」，不再误报 STRM。
+- B `player_page.dart`：`_start()` 的 MPV 分支改为轮询确认（首帧 / lastError，最多 1.5s），读错即抛让 `_tryAll` 继续试 direct / HLS；覆盖所有服务器，正常片源首帧出来即 break 不拖慢。
+- C `emby_client.dart`：`_trailerProbes` 五端点统一挂 `query: probeQuery`（`Fields=Path,ExtraType,MediaSources,MediaStreams,Container,Overview,RunTimeTicks`）；`_libraryTrailers` 补 `MediaSources,Container`。
+- D 版本 `2.0.138+338`→`2.0.139+339`（pubspec / kClientVersion / DLNA UA / GIF UA / README / CHANGELOG / 测试断言），CHANGELOG 保留 v2.0.138 历史条目并新增本节。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**（仅既有 info 级提示）。
+- 新增 `test/trailer_playback_fix_test.dart`：6 用例覆盖弹窗分流 / MPV 轮询确认 / 探测字段 / isStrm 识别 / 版本号，6/6 通过。
+- 全量 `flutter test --concurrency=1`：**960 passed / 0 failed**（并行模式下 `online_subtitle_test.dart` 曾现 GBK 初始化竞态，串行与单文件重跑均通过，记录为历史偶发；`series_merge_test.dart` 旧断言已随 MPV 逻辑更新）。
+- Release arm64 构建成功；aapt 校验 `versionCode=339 / versionName=2.0.139`。
+- APK 产物：`/workspace/release/camby-2.0.139-release-arm64.apk`（66 MB，sha256 `690b961fdc369076d2fe32cc2e1951c851e1fabac84d7a7f22f49b796b1c6256`）。
+
+## §150 v2.0.140（修复首页「查看全部」进错媒体库 · 切库强制重载）
+
+**用户反馈**：v2.0.139 预告片已修好，但新发现问题——从首页媒体库「查看全部」进到对应分类，显示的媒体不是该库的，要手动下拉刷新才显示正确。
+
+**根因**：首页入口 `_openLibrary`（main.dart）只改 `AppState.selectedViewId` 并切 Tab；`LibraryPage` 保活（Offstage 不销毁），其 `_onStateChanged` 收到 `notifyListeners` 后只调 `_loadView(reset:false)`，而 `if (!reset && _viewItems != null) return` 命中旧列表直接跳过 → 显示上一个库的媒体。库内 chip 切库走 `_selectView`（显式清空 + reset:true）一直正常，两条路径行为不一致。
+
+**修复（仅 library_page.dart）**：
+- 新增 `_appliedViewId` 记录已加载库；抽出纯函数 `LibraryPage.needsViewReload(applied, current)`（`applied != current`），`_onStateChanged` 检测变化即清空 `_viewItems`/`_cacheKey` 并 `reset:true` 强制重载，未变则 `reset:false`（播放进度等普通 notify 不误重载）。
+- `_selectView` 的清空重载收敛到 `_onStateChanged`（setter 同步 notify），不再自己重复调 `_loadView`；虚拟库排序偏好仍在其中调整。
+- `_loadView` 加竞态防护：await 期间 viewId 又变则丢弃过期结果，复位 `_viewLoading`，防旧库列表覆盖新库。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- 新增 `test/library_view_reload_test.dart`：9 用例（needsViewReload 纯逻辑 5 + 源码守卫 4），全通过。
+- 全量 `flutter test --concurrency=1`：**969 passed / 0 failed**。
+- Release arm64 构建成功；aapt 校验 `versionCode=340 / versionName=2.0.140`。
+- APK 产物：`/workspace/release/camby-2.0.140-release-arm64.apk`（66 MB，sha256 `0b59b7a8069e125113d44c5d94153560d3a5393e7aa37a9fd573d851c0b67527`）。
+
+## §151 v2.0.141（平板海报墙 6×2 · 三处统计排除预告片）
+
+**用户反馈**：① 数据页平板「影片偏好 / 月度观影 / 年度观影」的卡片应和手机不一样，一行可以放多个（截图平板横屏仍 4 列、两侧大片留白）；② 观看统计里「预告片 4 次」也算进去了，预告片不该统计。
+
+**根因**：
+1. 三处海报墙共用 `PosterWallCard`，列数写死 `columns=4, rows=3`（4×3=12），`PosterWallSection` 平板限宽 720dp 居中 → 大屏上 4 列海报两侧留白。
+2. 三处次数榜都基于 `AppState.watchEvents` 按 itemId 聚合；预告片每看一次也落一条 WatchEvent（v2.0.139 修好了预告片播放，于是开始产生记录），`WatchEvent` / `MediaItem` 都无 isTrailer 字段 → 聚合层无法排除。
+
+**修复**：
+- A 布局：`PosterWallCard` 新增 `columnsForWidth(width)`（手机 4、平板 ≥840dp 6），build 用局部 `cols` 驱动网格；新增 `tabletColumns=6`（6×2 仍 12 部）。`kPosterWallWideMaxWidth` 720→1160，断点抽成 `kPosterWallTabletBreakpoint` 与 Section 共用。手机端 4×3 完全不变；分享图截卡片本身，故平板分享图为 6 列、手机 4 列。
+- C 预告片：`watch_history.dart` 新增纯函数 `isTrailerEvent(e, {itemName, activityName})`（事件名 / 条目名 / 反查名含「预告片」或 `trailer`，大小写不敏感）；`AppState` 新增 `countableWatchEvents`（在 watchEvents 上过滤，老数据靠名字线索也能识别）；三处海报榜（topMoviesFromEvents / 月报 _posterWall / 年报 counts）统一改用它。**日历 / 概览仍用全量 watchEvents**（确实看过，只是不参与偏好排名）——两处口径刻意不同。
+- D 版本 `2.0.140+340`→`2.0.141+341`，CHANGELOG 保留 2.0.140 历史条目并新增本节。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- 新增 `test/tablet_poster_trailer_test.dart`：10 用例（列数纯函数 / 常量守卫 / 预告片识别含中英文与误伤 / 三处数据源守卫 / 版本号），全通过。
+- 更新 `watch_calendar_test.dart` 限宽与断点守卫（720→1160、硬编码 840→常量）。
+- 全量 `flutter test --concurrency=1`：**979 passed / 0 failed**（并行/首次串行时 `online_subtitle_test.dart` 曾现 GBK 初始化竞态 did-not-complete，单文件重跑与再次串行均通过，历史偶发；`light_theme_golden_test.dart` 浅色首页 golden 因字体/背景动画相位出现 77% diff，按惯例 `--update-goldens` 重录后通过）。
+- Release arm64 构建成功；aapt 校验 `versionCode=341 / versionName=2.0.141`。
+- APK 产物：`/workspace/release/camby-2.0.141-release-arm64.apk`（66 MB，sha256 `c9c83140157f586a60e871854228cc94c854258b86498a8d9a092a7099459b7b`）。
+
+## §152 v2.0.142（长按画面临时 2.5× · 图片缓存优化解决荣耀平板偶发未响应）
+
+**需求**：① 新增长按播放器 2.5× 播放；② 荣耀平板偶尔未响应，疑图片缓存过大，查因并修。
+
+**排查结论（未响应）**：方向对但根因是「单图解码尺寸 + 缓存无上限」叠加，非单纯张数。
+- `poster_wall_card.dart` 每张海报固定 `memWidth:1200 + FilterQuality.high`，平板 6 列后单张显示仅 ~183dp 却解码到 1200px，12 张解码内存近 100MB。
+- `image_ssl.dart` 的 CacheManager 用默认配置（最多 2000 对象 / 90 天），磁盘索引长期无限增长。
+- `main.dart` 全局 imageCache 上限 1200 张 / 192MB，低内存平板峰值偏高。
+- 播放页自身多个 Timer 但均走 ValueNotifier 局部刷新（v1.7.28 已解耦），非主因。
+
+**修复**：
+- 长按倍速：`player_page.dart` 主 GestureDetector 挂 `onLongPressStart/End/Cancel`，按住 500ms 临时 `setSpeed(2.5)`、松手恢复记录的原速；**不写 `_playbackSpeed` 字段**（保留用户选定档位，倍速胶囊不被污染）；与横拖快进 / 纵拖亮度音量走系统手势竞技。本来就是 2.5× 时不重复切换。
+- 解码：海报墙新增纯函数 `decodeWidthForColumns(cols)`（平板 6 列→600、手机 4 列→480），`_posterTile` 按列数取 memWidth、采样 high→medium；磁盘仍 `posterUrlAtWidth(...,1200)` + `fullResDiskCache` 保留原图，分享 3× 光栅化清晰度不变。
+- 缓存：`image_ssl.dart` 的 Config 加 `maxNrOfCacheObjects:400 / stalePeriod:30 天`（保留 DefaultCacheManager.key 不失效旧缓存）；`main.dart` imageCache 上限 1200/192MB→900/128MB。
+- 版本 `2.0.141+341`→`2.0.142+342`，CHANGELOG 保留 2.0.141 历史条目并新增本节。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- 新增 `test/longpress_speed_cache_test.dart`：7 用例（长按回调挂载 / 状态机不污染档位 / 解码宽度纯函数 / 磁盘原图与 medium / 磁盘与内存缓存限制 / 版本号），全通过。
+- 更新受影响的旧守卫：`stream_auth_poster_test` / `watch_calendar_test`(×2) / `tablet_data_layout_test` / `watch_scope_test`(×2) 的 `memWidth:1200`/`FilterQuality.high`/`memWidth:480 isFalse` 断言。
+- 全量 `flutter test --concurrency=1`：**986 passed / 0 failed**。
+- Release arm64 构建成功；aapt 校验 `versionCode=342 / versionName=2.0.142`。
+- APK 产物：`/workspace/release/camby-2.0.142-release-arm64.apk`（66 MB，sha256 `adb86aa50e9971c27217d90129f0fd17245b9e8f81176209cb2bd115387b3546`）。

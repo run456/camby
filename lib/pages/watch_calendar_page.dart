@@ -1,24 +1,22 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../app_state.dart';
 import '../layout.dart';
 import '../models.dart';
 import '../theme.dart';
-import '../ugreen_resource.dart';
 import '../watch_history.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/explain_button.dart';
 import '../widgets/glass_toast.dart';
 import '../widgets/haptics.dart';
 import '../widgets/liquid_press.dart';
+import '../widgets/poster_wall_card.dart';
 import '../widgets/tablet_row.dart';
 
-/// 统计页的两个视图。v2.0.86 用户确认：默认落「日历」，底部导航一个像素不动。
-enum StatsMode { calendar, insight }
+/// 统计页的视图。v2.0.86 用户确认：默认落「日历」，底部导航一个像素不动。
+/// v2.0.130 新增 `year`（观影年报）。
+enum StatsMode { calendar, insight, year }
 
 /// 与 `LibraryIndexSegment` 同款的低干扰双分段，日历页与洞察页共用。
 class StatsModeSegment extends StatelessWidget {
@@ -80,13 +78,19 @@ class StatsModeSegment extends StatelessWidget {
             Icon(
               m == StatsMode.calendar
                   ? Icons.calendar_month_outlined
-                  : Icons.insights_outlined,
+                  : m == StatsMode.insight
+                  ? Icons.insights_outlined
+                  : Icons.calendar_view_month_outlined,
               size: 13,
               color: on ? Colors.white : AppColors.w.withValues(alpha: 0.55),
             ),
             const SizedBox(width: 5),
             Text(
-              m == StatsMode.calendar ? '观影日历' : '数据洞察',
+              m == StatsMode.calendar
+                  ? '观影日历'
+                  : m == StatsMode.insight
+                  ? '数据洞察'
+                  : '观影年报',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: on ? FontWeight.w800 : FontWeight.w600,
@@ -106,10 +110,25 @@ class WatchCalendarView extends StatefulWidget {
     super.key,
     required this.state,
     required this.onModeChanged,
+    this.showHeader = true,
+    this.header,
+    this.embeddedTopPad,
   });
 
   final AppState state;
   final ValueChanged<StatsMode> onModeChanged;
+
+  /// v2.0.124：由 StatsPage 统一渲染 header 时传 false，避免两页标题/tab
+  /// 各渲染一套导致切换跳动。默认 true 保持独立调用（测试/其它入口）兼容。
+  final bool showHeader;
+
+  /// v2.0.126：由 StatsPage 传入的统一 header（标题 + tab）。作为 body 滚动流
+  /// 的第一个 item，随页面整体滚动；不再固定钉顶，与其他页面滚动手感一致。
+  /// 提供时优先于 [showHeader] 自己渲染的 header。
+  final Widget? header;
+
+  /// 嵌入时顶部内边距：跟随 header 一起滚，故这里给安全区留白。
+  final double? embeddedTopPad;
 
   @override
   State<WatchCalendarView> createState() => _WatchCalendarViewState();
@@ -155,34 +174,14 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
   }
 
   /// 把「本月海报墙」这张已经挂在屏幕上的卡片直接截成 PNG 分享。
-  /// 分享按钮就在卡片里，所以点得到时它必然已经绘制过，不会出现空白图。
-  Future<void> _sharePosterWall(MonthSummary sum) async {
-    try {
-      final obj = _shareKey.currentContext?.findRenderObject();
-      if (obj is! RenderRepaintBoundary) {
-        showToast(context, '月报卡片还没准备好，稍后再试');
-        return;
-      }
-      // v2.0.102：分享图按 3 倍光栅化，文字与海报边缘都不会发虚。
-      final image = await obj.toImage(pixelRatio: 3.0);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (data == null) {
-        showToast(context, '月报生成失败');
-        return;
-      }
-      final bytes = data.buffer.asUint8List();
-      final name =
-          'camby-${sum.year}-${sum.month.toString().padLeft(2, '0')}-月报.png';
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile.fromData(bytes, name: name, mimeType: 'image/png')],
-          subject: '${sum.year} 年 ${sum.month} 月 · 我的观影月报',
-        ),
+  /// v2.0.132：分享逻辑与卡片样式一起收敛到公共组件，三处完全一致。
+  Future<void> _sharePosterWall(MonthSummary sum) => sharePosterWallImage(
+        context,
+        boundaryKey: _shareKey,
+        fileName:
+            'camby-${sum.year}-${sum.month.toString().padLeft(2, '0')}-月报.png',
+        subject: '${sum.year} 年 ${sum.month} 月 · 我的观影月报',
       );
-    } catch (e) {
-      if (mounted) showToast(context, '分享失败：$e');
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -193,22 +192,40 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
     final cal = WatchCalendar(events);
     final sum = cal.month(_month.year, _month.month);
 
-    final header = _header();
+    // v2.0.126：外部统一 header 优先。它作为 body 第一个 item 随页整体滚动。
+    final header = widget.header ?? (widget.showHeader ? _header() : null);
     final calendarCard = _calendarCard(cal);
     final summaryCard = _summaryCard(sum);
     final dayCard = _dayCard(cal);
-    final posterCard = _posterWall(events, sum);
+    // v2.0.141：海报墙次数榜排除预告片，日历/概览仍用全量事件。
+    final posterCard = _posterWall(widget.state.countableWatchEvents, sum);
 
     final sections = <Widget>[
-      header,
-      const SizedBox(height: 12),
-      if (wide) ...[
-        // v2.0.104：与数据洞察页统一为「等宽双列 · 按行对齐 · 等高拉伸填满」。
-        // 旧实现是两列独立流式 Column，右列上卡（当日）常比左列（月历）矮，
-        // 导致海报墙起点偏高、整行错位。改为两行按行配对，每行等高。
-        equalHeightRow(context, calendarCard, dayCard),
+      if (widget.header != null) ...[
+        // v2.0.126：统一 header 作为滚动流第一个 item，紧接范围选择器。
+        widget.header!,
         const SizedBox(height: 12),
-        equalHeightRow(context, summaryCard, posterCard),
+        // v2.0.131：筛选栏始终通栏，与 tab 栏 / 日历卡片三者同宽；
+        // 旧版手机端 fullWidth=false 会缩成内容宽，比日历卡片窄一截。
+        _scopeChip(fullWidth: true),
+        const SizedBox(height: 12),
+      ] else if (header != null) ...[
+        header,
+        const SizedBox(height: 12),
+      ] else ...[
+        _scopeChip(fullWidth: wide),
+        const SizedBox(height: 12),
+      ],
+      if (wide) ...[
+        // v2.0.133 平板重排：月历主区仍 7:5 并排；月度概览与本月海报墙
+        // 各自独占整行——概览卡矮、海报墙高，旧版 6:6 配对会在概览下方
+        // 留出大片空白，且宽幅海报被压成半宽。海报墙整行后限宽居中。
+        proportionalRow(context, calendarCard, dayCard,
+            leftFlex: 7, rightFlex: 5),
+        const SizedBox(height: 12),
+        summaryCard,
+        const SizedBox(height: 12),
+        posterCard,
         const SizedBox(height: 12),
       ] else ...[
         calendarCard,
@@ -229,11 +246,26 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
         ),
     ];
 
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(hpad, top + 10, hpad, kFloatingNavInset),
+    final list = ListView.builder(
+      padding: EdgeInsets.fromLTRB(
+        hpad,
+        widget.embeddedTopPad ?? (top + 10),
+        hpad,
+        kFloatingNavInset,
+      ),
       itemCount: sections.length,
       itemBuilder: (ctx, i) => sections[i],
     );
+    // v2.0.130：平板限宽居中，卡片不被拉到 1600+dp 那么扁。
+    if (wide) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kTabletContentMaxWidth),
+          child: list,
+        ),
+      );
+    }
+    return list;
   }
 
   Widget _header() {
@@ -295,59 +327,58 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
 
   /// 观影数据范围入口。v2.0.102 之前只按服务器隔离，一台服务器下挂多个
   /// 媒体库时，活动日志 / 已看历史照样把所有库的记录混进同一份日历。
-  Widget _scopeChip() {
+  Widget _scopeChip({bool fullWidth = false}) {
     final st = widget.state;
     final scoped = st.effectiveWatchScopeId != null;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: LiquidPress(
-        radius: 12,
-        onTap: _pickWatchScope,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            color: AppColors.w.withValues(alpha: scoped ? 0.10 : 0.05),
-            border: Border.all(
-              color: scoped
-                  ? AppColors.primary.withValues(alpha: 0.45)
-                  : AppColors.w.withValues(alpha: 0.12),
-            ),
+    final inner = LiquidPress(
+      radius: 12,
+      onTap: _pickWatchScope,
+      child: Container(
+        width: fullWidth ? double.infinity : null,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: AppColors.w.withValues(alpha: scoped ? 0.10 : 0.05),
+          border: Border.all(
+            color: scoped
+                ? AppColors.primary.withValues(alpha: 0.45)
+                : AppColors.w.withValues(alpha: 0.12),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                scoped ? Icons.filter_alt_rounded : Icons.filter_alt_outlined,
-                size: 13,
-                color: scoped ? AppColors.accent : AppColors.muted,
-              ),
-              const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 190),
-                child: Text(
-                  '观影数据：${st.watchScopeLabel}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
-                  ),
+        ),
+        child: Row(
+          mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            Icon(
+              scoped ? Icons.filter_alt_rounded : Icons.filter_alt_outlined,
+              size: 13,
+              color: scoped ? AppColors.accent : AppColors.muted,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                '观影数据：${st.watchScopeLabel}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.ink,
                 ),
               ),
-              const SizedBox(width: 6),
-              Text(
-                scoped ? '仅此媒体库' : '点此按库隔离',
-                style: TextStyle(fontSize: 9.5, color: AppColors.muted),
-              ),
-              const SizedBox(width: 3),
-              Icon(Icons.expand_more_rounded, size: 14, color: AppColors.muted),
-            ],
-          ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              scoped ? '仅此媒体库' : '点此按库隔离',
+              style: TextStyle(fontSize: 9.5, color: AppColors.muted),
+            ),
+            const SizedBox(width: 3),
+            Icon(Icons.expand_more_rounded, size: 14, color: AppColors.muted),
+          ],
         ),
       ),
     );
+    if (fullWidth) return inner;
+    return Align(alignment: Alignment.centerLeft, child: inner);
   }
 
   /// 返回 null = 用户取消；空串 = 跟随媒体库选择；其余 = 范围值。
@@ -605,7 +636,8 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
 
   Widget _dayCard(WatchCalendar cal) {
     final d = _selected;
-    final list = d == null ? const <WatchEvent>[] : cal.eventsOn(d);
+    // v2.0.121：同一部片当天看多次合并成一条，避免 IPZZ-037 刷屏。
+    final groups = d == null ? const <DayEventGroup>[] : cal.mergedEventsOn(d);
     final title = d == null ? '单日明细' : '${d.month} 月 ${d.day} 日 · 看了什么';
     return Glass(
       radius: 18,
@@ -626,9 +658,9 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
                   ),
                 ),
               ),
-              if (list.isNotEmpty)
+              if (groups.isNotEmpty)
                 Text(
-                  '${list.length} 次观看',
+                  '${groups.length} 部影片',
                   style: TextStyle(fontSize: 10, color: AppColors.muted),
                 ),
             ],
@@ -644,7 +676,7 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
                 ),
               ),
             )
-          else if (list.isEmpty)
+          else if (groups.isEmpty)
             SizedBox(
               height: 240,
               child: EmptyState(
@@ -656,9 +688,9 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
               ),
             )
           else
-            for (var i = 0; i < list.length; i++) ...[
+            for (var i = 0; i < groups.length; i++) ...[
               if (i > 0) const SizedBox(height: 8),
-              _EventRow(e: list[i]),
+              _EventRow(e: groups[i].event, times: groups[i].times),
             ],
         ],
       ),
@@ -666,23 +698,50 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
   }
 
   Widget _posterWall(List<WatchEvent> events, MonthSummary sum) {
-    final posters = <WatchEvent>[];
-    final seen = <String>{};
     final prefix =
         '${sum.year.toString().padLeft(4, '0')}-${sum.month.toString().padLeft(2, '0')}-';
     // 角标要显示「本月这部片一共看了多久」，不是海报恰好取到的那一条事件
-    // 的时长。先在完整月事件上按 itemId 聚合，再去重取前 6 张海报 —— 否则
-    // 取满 6 张就 break，同一部片后续几次观看会被漏算。
+    // 的时长。先在完整月事件上按 itemId 聚合，再挑海报 —— 否则取满 12 张就
+    // break，同一部片后续几次观看会被漏算。
     final totals = aggregateMonthWatchMinutes(events, prefix);
     final minutesByItem = totals.minutes;
-    final estimatedByItem = totals.estimated;
 
+    // v2.0.132：三处海报墙统一为 4×3 = 12 部，仍是「本月观看次数最多」的前 12 部
+    // （用户确认口径）。每个 WatchEvent 是一次 Start/Stop 配对会话 = 看一次，
+    // 按 itemId 统计当月会话数降序取前 12；每部保留起播最近的一次作海报代表。
+    // 次数相同按聚合时长降序，时长相同按 itemId 稳定排序，避免抖动。
+    final counts = <String, int>{};
+    final representative = <String, WatchEvent>{};
     for (final e in events) {
       if (!e.date.startsWith(prefix)) continue;
-      if (!seen.add(e.itemId)) continue;
-      posters.add(e);
-      if (posters.length >= 6) break;
+      counts[e.itemId] = (counts[e.itemId] ?? 0) + 1;
+      final prev = representative[e.itemId];
+      if (prev == null ||
+          (e.startAt?.millisecondsSinceEpoch ?? 0) >
+              (prev.startAt?.millisecondsSinceEpoch ?? 0)) {
+        representative[e.itemId] = e;
+      }
     }
+    final topIds = counts.keys.toList()..sort((a, b) {
+      final c = counts[b]!.compareTo(counts[a]!);
+      if (c != 0) return c;
+      final m = (minutesByItem[b] ?? 0).compareTo(minutesByItem[a] ?? 0);
+      if (m != 0) return m;
+      return a.compareTo(b);
+    });
+    final posters = <WatchEvent>[
+      for (final id in topIds.take(PosterWallCard.maxItems)) representative[id]!,
+    ];
+    // v2.0.133：三处海报墙角标统一为观看次数（用户确认）。月报此前显示
+    // 本月累计时长，现按当月 Start/Stop 会话数（counts，已按 itemId 聚合）显示。
+    final items = [
+      for (final e in posters)
+        PosterWallItem(
+          name: e.name,
+          posterUrl: e.posterUrl,
+          badge: '${counts[e.itemId] ?? 0} 次',
+        ),
+    ];
 
     return Glass(
       radius: 18,
@@ -694,63 +753,37 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
         children: [
           Row(
             children: [
-              const Expanded(
-                child: Text(
-                  '本月海报墙',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
+              const Text(
+                '本月海报墙',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
               ),
-              LiquidPress(
-                radius: 14,
+              const SizedBox(width: 5),
+              const ExplainButton(
+                title: '本月海报墙 · 统计口径',
+                message: kMonthlyExplain,
+              ),
+              const Spacer(),
+              PosterWallShareButton(
+                label: '分享月报',
                 onTap: () => _sharePosterWall(sum),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    gradient: AppColors.ctaGradient,
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.ios_share_rounded,
-                        size: 12,
-                        color: Colors.white,
-                      ),
-                      SizedBox(width: 5),
-                      Text(
-                        '分享月报',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          // 分享截的就是这张卡片；按钮在卡片上方，所以点得到时它已绘制。
-          RepaintBoundary(
-            key: _shareKey,
-            child: _PosterWallCard(
-              year: sum.year,
-              month: sum.month,
-              summary: sum,
-              events: posters,
-              minutesByItem: minutesByItem,
-              estimatedByItem: estimatedByItem,
-            ),
+          // v2.0.133：用公共整行区块（通栏 + 大屏限宽居中 + 截图边界）；
+          // 按钮在卡片上方，点得到时它已绘制。限宽在边界外层，分享图无留白。
+          PosterWallSection(
+            boundaryKey: _shareKey,
+            title: '${sum.year} 年 ${sum.month} 月 · 观影月报',
+            subtitle: '${(sum.minutes / 60).toStringAsFixed(1)} 小时 · '
+                '${sum.activeDays} 天 · ${sum.titles} 部作品 · '
+                '${monthBadgeLabel(sum.badge, streak: sum.bestStreak)}',
+            items: items,
+            emptyText: '这个月还没有观影记录',
           ),
           const SizedBox(height: 8),
           Text(
-            '分享图按当前海报墙生成；海报来自媒体库，未缓存时会显示占位色块。',
+            '分享图按当前海报墙生成；海报来自媒体库，未缓存时会显示占位色块。点标题旁 ? 看统计口径。',
             style: TextStyle(fontSize: 9.5, color: AppColors.muted),
           ),
         ],
@@ -762,11 +795,10 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 4),
       child: Text(
-        '数据口径：本机播放记录（精确）→ 服务器活动日志明细 → 历史观看回填（按片长估算）。'
-        'v2.0.102 起按「服务器 + 媒体库」双重隔离，范围在页顶切换；'
-        '活动日志与已看历史都是服务器级接口，按条目所属媒体库过滤，'
-        '无法归类的「库外影片」只在「全部影片」范围出现。'
-        '标「估算」的记录只有最后观看日期，时长仅供参考。',
+        '数据从哪来：优先读服务器上的真实播放记录（点了看、看到哪儿）；'
+        '没记全的部分再用历史记录补上，这类时长会标「估算」，只看个大概。'
+        '切到某个媒体库后只统计这个库；服务器上看过、库里已删除的会显示成「库外影片」。'
+        '想看细规则，点「本月海报墙」旁边的 ?。',
         style: TextStyle(fontSize: 10, color: AppColors.muted, height: 1.5),
       ),
     );
@@ -823,8 +855,31 @@ class _Metric extends StatelessWidget {
 }
 
 class _EventRow extends StatelessWidget {
-  const _EventRow({required this.e});
+  const _EventRow({required this.e, this.times = 1});
   final WatchEvent e;
+
+  /// v2.0.121：同一部片当天观看次数（合并后 >1）。
+  final int times;
+
+  /// v2.0.121：详情行文案。修复旧写法 "看了 3 分钟 · 3 分钟" 的数字重复：
+  /// 有进度（看完 / 看到 N%）时只补一次时长，没有进度时才用「看了 N 分钟」
+  /// 承载时长；同片合并后附加「共 N 次」。
+  String get _eventDetail {
+    final parts = <String>[];
+    if (e.progress >= 0.97) {
+      parts.add('已看完');
+    } else if (e.progress > 0) {
+      parts.add('看到 ${(e.progress * 100).round()}%');
+    }
+    final mins = e.minutes.round();
+    if (e.minutes > 0) {
+      parts.add(mins < 1 ? '看了不足 1 分钟' : '看了 $mins 分钟');
+    } else if (parts.isEmpty) {
+      parts.add('时长未知');
+    }
+    if (times > 1) parts.add('共 $times 次');
+    return parts.join(' · ');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -884,7 +939,7 @@ class _EventRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${e.progressLabel} · ${e.minutes > 0 ? '${e.minutes.round()} 分钟' : '时长未知'}',
+                  _eventDetail,
                   style: TextStyle(fontSize: 10, color: AppColors.muted),
                 ),
               ],
@@ -904,201 +959,6 @@ class _EventRow extends StatelessWidget {
               style: TextStyle(
                 fontSize: 9,
                 color: e.isEstimated ? AppColors.warn : const Color(0xFFA9C4FF),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 分享出去的月报卡片（P0 只做「海报墙」版式）。
-class _PosterWallCard extends StatelessWidget {
-  const _PosterWallCard({
-    required this.year,
-    required this.month,
-    required this.summary,
-    required this.events,
-    required this.minutesByItem,
-    required this.estimatedByItem,
-  });
-
-  final int year;
-  final int month;
-  final MonthSummary summary;
-  final List<WatchEvent> events;
-  final Map<String, double> minutesByItem;
-  final Map<String, bool> estimatedByItem;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        // 「观影月报」是深色对比卡：上面压白字，浅色主题下也保持深色。
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF16223C), Color(0xFF0B1120)],
-        ),
-        border: Border.all(color: AppColors.w.withValues(alpha: 0.12)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.calendar_month_outlined,
-                size: 14,
-                color: AppColors.accent,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '$year 年 $month 月 · 观影月报',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${(summary.minutes / 60).toStringAsFixed(1)} 小时 · '
-            '${summary.activeDays} 天 · ${summary.titles} 部作品 · '
-            '${monthBadgeLabel(summary.badge, streak: summary.bestStreak)}',
-            style: const TextStyle(fontSize: 10, color: Color(0xFF9FB0CC)),
-          ),
-          const SizedBox(height: 12),
-          if (events.isEmpty)
-            Container(
-              height: 96,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                color: AppColors.w.withValues(alpha: 0.05),
-              ),
-              child: Text(
-                '这个月还没有观影记录',
-                style: TextStyle(fontSize: 11, color: AppColors.muted),
-              ),
-            )
-          else
-            // 最多 6 张，手工排 3 列：不引入 GridView + shrinkWrap 的长列表红线。
-            for (var row = 0; row < (events.length / 3).ceil(); row++) ...[
-              if (row > 0) const SizedBox(height: 7),
-              Row(
-                children: [
-                  for (var c = 0; c < 3; c++) ...[
-                    if (c > 0) const SizedBox(width: 7),
-                    Expanded(
-                      child: () {
-                        final idx = row * 3 + c;
-                        if (idx >= events.length) {
-                          return const AspectRatio(
-                            aspectRatio: 0.68,
-                            child: SizedBox.shrink(),
-                          );
-                        }
-                        return AspectRatio(
-                          aspectRatio: 0.68,
-                          child: _posterTile(events[idx]),
-                        );
-                      }(),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Spacer(),
-              Text(
-                'Camby · 我的观影日历',
-                style: TextStyle(fontSize: 9, color: AppColors.muted),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _posterTile(WatchEvent e) {
-    final durationLabel = formatWatchMinutes(
-      minutesByItem[e.itemId] ?? 0,
-      estimated: estimatedByItem[e.itemId] ?? false,
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(7),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // v2.0.102：memWidth 原本**同时**传给 memCacheWidth 与
-          // maxWidthDiskCache —— 上一版给的 480 等于把 800px 原图重新降采样
-          // 并二次编码存盘，之后要再大的图也拿不回细节。这里向服务端要
-          // 1200px，内存按 1200 解码（受控、不爆内存），磁盘那份用
-          // fullResDiskCache 保留原分辨率，不再二次有损压缩。
-          // maxWidth 进 imageCacheKey，1200 版有独立缓存，不会被列表小图污染。
-          CachedImage(
-            url: posterUrlAtWidth(e.posterUrl, 1200),
-            memWidth: 1200,
-            fullResDiskCache: true,
-            filterQuality: FilterQuality.high,
-            fallbackLabel: e.name,
-            errorWidget: Container(color: const Color(0xFF243352)),
-          ),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2.5),
-              decoration: BoxDecoration(
-                color: const Color(0xCC06080E),
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: const Color(0x33FFFFFF)),
-              ),
-              child: Text(
-                durationLabel.isEmpty ? '时长未记' : durationLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 9,
-                  height: 1.1,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(5, 12, 5, 5),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Color(0xDD06080E)],
-                ),
-              ),
-              child: Text(
-                e.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 8.5,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
               ),
             ),
           ),

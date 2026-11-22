@@ -12,13 +12,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../storage/public_downloads.dart';
 
-/// v2.0.111：GIF 截取导出（修复 v2.0.109 失败详情不可见 + 日志落盘）。
+/// v2.0.112：GIF 截取导出（修复网络流 TLS 参数 + 日志迁到公共目录）。
 ///
 /// 技术路线：
-///  1. FFmpegKit 先把所选片段**缓存成本地 MKV**（网络流带同源鉴权头 +
-///     `-tls_verify 0` 放行自签证书）；
+///  1. FFmpegKit 先把所选片段**缓存成本地 MKV**（网络流带同源鉴权头，
+///     自签证书跳过校验改用 FFmpeg 实际接收的 URL 查询参数 `tls_verify=0`）；
 ///  2. 再走 `palettegen + paletteuse` 两阶段编码，避免偏色和色带；
-///  3. 产物落到 App 文档目录，播放页负责「已保存 / 分享 / 复制路径」。
+///  3. 产物写入公共 `Download/Camby`，失败日志也写到
+///     `Download/Camby/GIF`，用户可以直接在文件管理器里打开。
 ///
 /// v2.0.109 两处关键修复（v2.0.108 无论本地/网络都失败的直接原因）：
 ///  * 临时目录由 `Directory.systemTemp`（Android=/data/local/tmp，普通 App
@@ -30,11 +31,51 @@ import '../storage/public_downloads.dart';
 ///
 /// v2.0.110：失败时把错误详情写入 `lastError` 并落盘 `last_export.log`，
 /// 面板不再被立即关闭，用户可一键复制错误详情发给开发者。
+///
+/// v2.0.112：日志不再留在 App 私有的 `/data/user/0/...`，而是经
+/// `saveToPublicDownloads()` 写入 `Download/Camby/GIF/last_export_*.log`；
+/// 公共目录不可用时才降级到 App 外部私有目录，绝不写回 `/data/user/0`。
+/// v2.0.120：GIF 导出三档，按分辨率 / 色数 / 帧率区分（用户实机选定）：
+///
+/// - [compact]：480px / 192 色 / 18fps —— 省空间，手机本地看；
+/// - [balanced]：540px / 256 色 / 18fps —— 均衡，默认档；
+/// - [high]：720px / 256 色 / 20fps —— 高清，投屏 / 放大看。
+///
+/// 色数 480 档用 192（而非 128）：GIF 用 LZW，192 色比 256 色省一档索引熵、
+/// 体积略降，又明显好于 128 色的色带；540/720 保持 256 色保证画质。
+enum GifQuality { compact, balanced, high }
+
+extension GifQualitySpec on GifQuality {
+  int get width => switch (this) {
+        GifQuality.high => 720,
+        GifQuality.balanced => 540,
+        GifQuality.compact => 480,
+      };
+  int get fps => this == GifQuality.high ? 20 : 18;
+  int get colors => this == GifQuality.compact ? 192 : 256;
+  /// 精简为纯参数，三个芯片宽度接近、Wrap 放不下自动换行，不撑满弹窗。
+  String get label => switch (this) {
+        GifQuality.high => '720P·20帧',
+        GifQuality.balanced => '540P·18帧',
+        GifQuality.compact => '480P·18帧',
+      };
+
+  /// 色数文案单独展示，避免芯片过长。
+  String get colorLabel => this == GifQuality.compact ? '192色' : '256色';
+}
+
 class GifClipRange {
-  const GifClipRange(this.start, this.end);
+  const GifClipRange(
+    this.start,
+    this.end, {
+    this.quality = GifQuality.high,
+  });
 
   final double start;
   final double end;
+
+  /// v2.0.117：选段面板选中的导出档位。
+  final GifQuality quality;
 
   double get duration => end - start;
 }
@@ -134,18 +175,49 @@ class GifExportController {
     return out;
   }
 
-  /// 把完整日志落到 App 文档目录，返回路径；失败时返回空串。
+  /// 把完整日志写到用户能打开的公共 `Download/Camby/GIF`，返回展示路径；
+  /// 公共目录不可用时降级到 App 外部私有目录，失败才返回空串。
+  ///
+  /// v2.0.112：不再写 `/data/user/0/...`，那是普通文件管理器进不去的
+  /// App 数据目录。日志文件名带时间戳，避免 MediaStore 反复插入同名文件
+  /// 变成 `last_export (1).log`；稳定名 `last_export.log` 仅作降级文件名。
   Future<String> _writeLogFile() async {
-    try {
-      final dir = await gifOutputDirectory();
-      final path = '${dir.path}${Platform.pathSeparator}last_export.log';
-      await File(path).writeAsString(
-        'Camby GIF 导出日志 · ${DateTime.now()}\n'
+    final now = DateTime.now();
+    final content = 'Camby GIF 导出日志 · $now\n'
         '────────────────────────────\n'
-        '$_logBuffer',
-        mode: FileMode.write,
+        '$_logBuffer';
+    try {
+      final cacheRoot = await getTemporaryDirectory();
+      final cacheDir = Directory(
+        '${cacheRoot.path}${Platform.pathSeparator}camby_gif_logs',
       );
-      return path;
+      if (!cacheDir.existsSync()) await cacheDir.create(recursive: true);
+      final cachePath =
+          '${cacheDir.path}${Platform.pathSeparator}last_export.log';
+      await File(cachePath).writeAsString(content, mode: FileMode.write);
+
+      final saved = await saveToPublicDownloads(
+        cacheFilePath: cachePath,
+        displayName: 'last_export_${now.millisecondsSinceEpoch}.log',
+        mimeType: 'text/plain',
+        relativeSubDir: 'Camby/GIF',
+      );
+      if (saved.ok && saved.displayPath.isNotEmpty) return saved.displayPath;
+
+      // 公共目录不可用（Android 9 / MediaStore 异常）时的兜底：
+      // Android/data/cn.camby.camby/files/Camby/GIF，仍比 /data/user/0 可访问。
+      Directory? base;
+      try {
+        base = await getExternalStorageDirectory();
+      } catch (_) {}
+      if (base == null) return '';
+      final dir = Directory(
+        '${base.path}${Platform.pathSeparator}Camby${Platform.pathSeparator}GIF',
+      );
+      if (!dir.existsSync()) await dir.create(recursive: true);
+      final target = '${dir.path}${Platform.pathSeparator}last_export.log';
+      await File(target).writeAsString(content, mode: FileMode.write);
+      return target;
     } catch (_) {
       return '';
     }
@@ -191,6 +263,7 @@ class GifExportController {
       start: request.range.start,
       end: request.range.end,
       durationHint: request.totalDuration,
+      quality: request.range.quality,
     );
     // v2.0.109：绝不能用 Directory.systemTemp —— Android 上它指向
     // /data/local/tmp，普通 App 没有写权限，createTemp 会直接抛异常，
@@ -230,12 +303,14 @@ class GifExportController {
         range: range,
       );
 
-      _set(0.48, '生成调色板', 'palettegen · 256 色');
+      final quality = range.quality;
+      _set(0.48, '生成调色板', 'palettegen · ${quality.colors} 色');
       await _run(
         buildPaletteArguments(
           segmentPath: segment,
           palettePath: palette,
           range: range,
+          quality: quality,
         ),
         phase: '生成调色板',
         progressFrom: 0.48,
@@ -243,13 +318,15 @@ class GifExportController {
         range: range,
       );
 
-      _set(0.60, '编码 GIF', '720px · 25fps · bayer dither');
+      _set(0.60, '编码 GIF',
+          '${quality.width} px · ${quality.fps} fps · bayer dither');
       await _run(
         buildGifArguments(
           segmentPath: segment,
           palettePath: palette,
           outputPath: output,
           range: range,
+          quality: quality,
         ),
         phase: '编码 GIF',
         progressFrom: 0.60,
@@ -413,11 +490,27 @@ String? buildFfmpegHeaders(Map<String, String> headers) {
   return '${cleaned.join('\r\n')}\r\n';
 }
 
+/// 给同源网络流追加 TLS 选项。
+///
+/// v2.0.112：不要把 `tls_verify` 当全局命令行参数传给 FFmpegKit full 变体，
+/// 它会报 `Option tls_verify not found.`；TLS 是下层协议私有选项，写进 URL
+/// 查询串才能被正确消费。只在本项目自己注入鉴权头时追加，避免污染第三方
+/// 签名 CDN 地址；保留已有 query / fragment，不重新编码整条 URL。
+String appendTlsVerifyOption(String source) {
+  if (!isRemoteSource(source) || source.contains('tls_verify=')) return source;
+  final hash = source.indexOf('#');
+  final base = hash < 0 ? source : source.substring(0, hash);
+  final fragment = hash < 0 ? '' : source.substring(hash);
+  final sep = base.contains('?') ? '&' : '?';
+  return '$base${sep}tls_verify=0$fragment';
+}
+
 /// 把任意起止时间规整为 0.5～8 秒的合法选段。
 GifClipRange normalizeClipRange({
   required double start,
   required double end,
   required double durationHint,
+  GifQuality quality = GifQuality.high,
 }) {
   const maxLen = 8.0;
   const minLen = 0.5;
@@ -429,7 +522,7 @@ GifClipRange normalizeClipRange({
   if (e - s < minLen) {
     s = math.max(0.0, e - minLen).toDouble();
   }
-  return GifClipRange(s, e);
+  return GifClipRange(s, e, quality: quality);
 }
 
 String _fmt(double seconds) => seconds.toStringAsFixed(3);
@@ -442,16 +535,17 @@ List<String> buildCacheSegmentArguments({
   required String? headers,
 }) {
   final args = <String>['-hide_banner', '-loglevel', 'error'];
+  final inputSource = headers == null ? source : appendTlsVerifyOption(source);
   if (headers != null) {
+    // v2.0.112：命令行 `-tls_verify` 在 full/gnutls 变体会直接报未知选项；
+    // 跳过自签证书校验改走 URL 查询参数，由下层 TLS 协议读取。
     args
-      ..addAll(['-user_agent', 'Camby/2.0.111'])
-      ..addAll(['-headers', headers])
-      // 绿联 / 家用 NAS 常用自签证书，取流时按项目既有策略跳过校验
-      ..addAll(['-tls_verify', '0']);
+      ..addAll(['-user_agent', 'Camby/2.0.142'])
+      ..addAll(['-headers', headers]);
   }
   args
     ..addAll(['-ss', _fmt(range.start)])
-    ..addAll(['-i', source])
+    ..addAll(['-i', inputSource])
     ..addAll(['-t', _fmt(range.duration)])
     ..addAll(['-map', '0:v:0', '-an', '-c:v', 'copy'])
     ..addAll(['-avoid_negative_ts', 'make_zero'])
@@ -459,17 +553,24 @@ List<String> buildCacheSegmentArguments({
   return args;
 }
 
-const String gifPaletteFilter =
-    'fps=25,scale=720:-2:flags=lanczos,palettegen=max_colors=256';
+/// v2.0.120：GIF 编码参数按三档生成（见 [GifQuality]）：
+/// 480px/192色/18fps、540px/256色/18fps、720px/256色/20fps。
+/// 宽度取偶数（-2 保偶数）；bayer dither + diff_mode 保持不变。
+String gifScaleFilter(GifQuality q) =>
+    'fps=${q.fps},scale=${q.width}:-2:flags=lanczos';
 
-const String gifUseFilter =
-    'fps=25,scale=720:-2:flags=lanczos[x];[x][1:v]paletteuse='
+String gifPaletteFilter(GifQuality q) =>
+    '${gifScaleFilter(q)},palettegen=max_colors=${q.colors}';
+
+String gifUseFilter(GifQuality q) =>
+    '${gifScaleFilter(q)}[x];[x][1:v]paletteuse='
     'dither=bayer:bayer_scale=5:diff_mode=rectangle';
 
 List<String> buildPaletteArguments({
   required String segmentPath,
   required String palettePath,
   required GifClipRange range,
+  GifQuality quality = GifQuality.high,
 }) {
   return <String>[
     '-hide_banner',
@@ -480,7 +581,7 @@ List<String> buildPaletteArguments({
     '-t',
     _fmt(range.duration),
     '-vf',
-    gifPaletteFilter,
+    gifPaletteFilter(quality),
     '-y',
     palettePath,
   ];
@@ -491,6 +592,7 @@ List<String> buildGifArguments({
   required String palettePath,
   required String outputPath,
   required GifClipRange range,
+  GifQuality quality = GifQuality.high,
 }) {
   return <String>[
     '-hide_banner',
@@ -501,7 +603,7 @@ List<String> buildGifArguments({
     '-i',
     palettePath,
     '-lavfi',
-    gifUseFilter,
+    gifUseFilter(quality),
     '-t',
     _fmt(range.duration),
     '-loop',
@@ -519,12 +621,4 @@ String sanitizeGifName(String raw) {
   if (cleaned.isEmpty) return 'camby_gif';
   final short = cleaned.length > 48 ? cleaned.substring(0, 48) : cleaned;
   return short.trim();
-}
-
-Future<Directory> gifOutputDirectory() async {
-  final docs = await getApplicationDocumentsDirectory();
-  final dir = Directory('${docs.path}${Platform.pathSeparator}Camby'
-      '${Platform.pathSeparator}GIF');
-  if (!dir.existsSync()) await dir.create(recursive: true);
-  return dir;
 }

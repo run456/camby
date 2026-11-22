@@ -93,4 +93,38 @@ void main() {
     );
     expect(player.contains('didChangeAppLifecycleState'), isTrue);
   });
+
+  test('v2.0.119：切后台真正暂停声音，回前台只恢复被后台暂停的播放', () {
+    // 必须监听 hidden/paused 两个后台态并调用真正的 pause()
+    expect(player.contains('AppLifecycleState.paused'), isTrue);
+    expect(player.contains('AppLifecycleState.hidden'), isTrue);
+    expect(player.contains('unawaited(_player!.pause())'), isTrue,
+        reason: '切后台必须真正调用播放器 pause，不能只上报统计');
+    expect(player.contains('unawaited(_player!.play())'), isTrue,
+        reason: '回到前台要恢复播放');
+    // 用标志位区分「后台暂停」与「用户主动暂停」，避免误恢复
+    expect(player.contains('bool _pausedByLifecycle = false'), isTrue);
+    expect(player.contains('_pausedByLifecycle = true'), isTrue);
+    expect(player.contains('state == AppLifecycleState.resumed && _pausedByLifecycle'),
+        isTrue,
+        reason: '只有被后台暂停的才在 resumed 时恢复');
+  });
+
+  test('v2.0.120：MPV 用 Media.start 起播定位，切内核携带进度，seek 校验窗口加长', () {
+    final playback = File('lib/player/playback.dart').readAsStringSync();
+    // MPV open 用 Media.start 在 demuxer 阶段定位，绕开 open 后 seek 被丢弃
+    expect(playback.contains('Media(url, httpHeaders: h, start: start)'), isTrue,
+        reason: 'MPV 必须把起播位置交给 Media.start');
+    expect(playback.contains('double startSeconds = 0'), isTrue,
+        reason: 'open 接口要支持起播位置参数');
+    // 页面：_start 转发 startSeconds；_switchTo 把当前进度传给新内核
+    expect(player.contains('startSeconds: startSeconds'), isTrue,
+        reason: '首播/自动回退要把续播点传给 open');
+    expect(player.contains('_start(target, url, startSeconds: pos)'), isTrue,
+        reason: '切内核要携带切换前的进度');
+    expect(player.contains('startSeconds: widget.startSeconds'), isTrue);
+    // 手动 seek 校验窗口加长（strm 缓冲慢）
+    expect(player.contains('const confirmSteps = 16'), isTrue);
+    expect(player.contains('const confirmGapMs = 200'), isTrue);
+  });
 }

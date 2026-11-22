@@ -88,10 +88,15 @@ class _StrmBootOverlayState extends State<StrmBootOverlay> {
     final showSwitch = BootWatchPolicy.showSwitchButton(
       engine: widget.engine,
       waitedSecs: waited,
+      isStrm: widget.item.isStrm,
     );
     final showPlugin = BootWatchPolicy.showPluginHint(waited);
     final stage = BootWatchPolicy.stageIndex(waited);
     final fileName = _fileName(widget.item);
+    // v2.0.139：本地 mp4 / 普通片源首帧慢时也会进这个弹窗，不能一律说
+    // 「STRM 首次播放需要服务器探测」——那是 strm 专属现象，套到本地片上
+    // 用户只会觉得「明明是 mp4 怎么弹 strm 提示」。文案按片源类型分流。
+    final isStrm = widget.item.isStrm;
 
     return Stack(
       children: [
@@ -103,7 +108,14 @@ class _StrmBootOverlayState extends State<StrmBootOverlay> {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-              child: _card(stage, waited, showSwitch, showPlugin, fileName),
+              child: _card(
+                stage,
+                waited,
+                showSwitch,
+                showPlugin,
+                fileName,
+                isStrm,
+              ),
             ),
           ),
         ),
@@ -117,6 +129,7 @@ class _StrmBootOverlayState extends State<StrmBootOverlay> {
     bool showSwitch,
     bool showPlugin,
     String fileName,
+    bool isStrm,
   ) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
@@ -175,7 +188,9 @@ class _StrmBootOverlayState extends State<StrmBootOverlay> {
               ),
               const SizedBox(height: 10),
               Text(
-                'STRM 首次播放需要服务器探测远端视频，可能需要较长时间',
+                isStrm
+                    ? 'STRM 首次播放需要服务器探测远端视频，可能需要较长时间'
+                    : '正在连接媒体服务器并读取视频信息，首次加载可能需要几秒',
                 style: TextStyle(
                   color: Colors.white.withOpacity(0.55),
                   fontSize: 12.5,
@@ -235,7 +250,8 @@ class _StrmBootOverlayState extends State<StrmBootOverlay> {
                   ),
                 ),
               ),
-              if (showPlugin) ...[
+              // 插件预热提示只对 strm 有意义：本地 mp4 不需要服务端 ffprobe
+              if (showPlugin && isStrm) ...[
                 const SizedBox(height: 12),
                 _divider(),
                 const SizedBox(height: 12),

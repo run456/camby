@@ -31,6 +31,14 @@ class LibraryPage extends StatefulWidget {
     this.onGoSettings,
   });
 
+  /// v2.0.140：viewId 是否发生了「需要清空旧列表重载」的变化。
+  ///
+  /// 抽成纯函数供 [_LibraryPageState._onStateChanged] 与测试共用，
+  /// 保证首页「查看全部」跨入口跳转和库内 chip 切换判定一致。
+  /// null 与具体 id 视为不同（首次进入 / 退出到「全部」也要重载）。
+  static bool needsViewReload(String? applied, String? current) =>
+      applied != current;
+
   final OpenDetail onOpenDetail;
   final AppState state;
 
@@ -66,6 +74,14 @@ class _LibraryPageState extends State<LibraryPage> {
   bool _viewLoading = false;
   List<MediaItem>? _viewItems;
 
+  /// v2.0.140：当前 [_viewItems] 对应的 viewId。
+  ///
+  /// 页面保活（Offstage 不销毁），首页「查看全部 / 最近添加 / 继续观看」
+  /// 只改 AppState.selectedViewId 并 notify，不会走本页 [_selectView] 的清空
+  /// 重载 —— 旧列表就留着显示成上一个库。这里记下已应用的 id，
+  /// [_onStateChanged] 检测到变化即强制清空重载。
+  String? _appliedViewId;
+
   // 缓存：避免每帧对上千条重新排序
   List<MediaItem> _cached = const [];
   String _cacheKey = '';
@@ -74,6 +90,7 @@ class _LibraryPageState extends State<LibraryPage> {
   void initState() {
     super.initState();
     _desc = List<bool>.from(_defaultDesc);
+    _appliedViewId = widget.state.selectedViewId;
     widget.state.addListener(_onStateChanged);
     _loadView(reset: true);
   }
@@ -86,8 +103,18 @@ class _LibraryPageState extends State<LibraryPage> {
 
   void _onStateChanged() {
     if (!mounted) return;
-    _cacheKey = '';
-    _loadView(reset: false);
+    final vid = widget.state.selectedViewId;
+    // v2.0.140：viewId 变了（首页「查看全部」等跨入口跳转只改这个值），
+    // 必须像 [_selectView] 那样清空旧列表 + 强制重载，否则保活的页面会
+    // 继续显示上一个库的媒体，直到用户手动下拉刷新。
+    if (LibraryPage.needsViewReload(_appliedViewId, vid)) {
+      _appliedViewId = vid;
+      _viewItems = null;
+      _cacheKey = '';
+      _loadView(reset: true);
+    } else {
+      _loadView(reset: false);
+    }
     setState(() {});
   }
 
@@ -120,9 +147,21 @@ class _LibraryPageState extends State<LibraryPage> {
     setState(() => _viewLoading = true);
     try {
       final list = await state.itemsForView(view);
-      if (mounted) setState(() => _viewItems = list);
+      // v2.0.140：await 期间用户可能又切了库（首页入口 + 库内 chip 连点），
+      // 旧请求回来时 viewId 已变，丢弃过期结果，避免把上一库的列表写进来。
+      if (!mounted) return;
+      if (state.selectedViewId != vid) {
+        setState(() => _viewLoading = false);
+        return;
+      }
+      setState(() => _viewItems = list);
     } catch (_) {
-      if (mounted) setState(() => _viewItems = null);
+      if (!mounted) return;
+      if (state.selectedViewId != vid) {
+        setState(() => _viewLoading = false);
+        return;
+      }
+      setState(() => _viewItems = null);
     }
     if (mounted) setState(() => _viewLoading = false);
   }
@@ -211,15 +250,15 @@ class _LibraryPageState extends State<LibraryPage> {
   void _selectView(String? id) {
     final state = widget.state;
     if (state.selectedViewId == id) return;
+    // v2.0.140：清空旧列表 + reset 重载统一交给 _onStateChanged —— setter
+    // 会同步通知它，且它检测 applied != 新 id 就会清空并强制重载。
+    // 这里只调整虚拟库排序偏好，不碰 _viewItems / _appliedViewId。
     state.selectedViewId = id;
-    _viewItems = null;
-    _cacheKey = '';
     if (isVirtualViewId(id)) {
       _sort = 0;
       _desc = List<bool>.from(_defaultDesc)..[0] = false;
     }
     setState(() {});
-    _loadView(reset: true);
   }
 
   /// 下拉刷新：与首页同一套动作（拉条目 + 视图 + 写缓存），

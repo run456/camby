@@ -247,6 +247,7 @@ class AppSheet extends StatelessWidget {
     this.maxWidth,
     this.maxHeightFactor,
     this.compact = false,
+    this.footer,
   });
 
   final String title;
@@ -257,6 +258,12 @@ class AppSheet extends StatelessWidget {
 
   /// 短面板按内容收拢，不拉伸成近满屏（播放信息卡用）。
   final bool compact;
+
+  /// v2.0.120：固定在滚动内容下方、不随内容滚动的页脚（如「开始导出」按钮）。
+  ///
+  /// 横屏矮屏时内容区可滚动，但主操作按钮始终可见可点，避免被 GlassPanel 的
+  /// clip 裁在滚动区底部。默认 null，其它弹窗不受影响。
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -309,12 +316,20 @@ class AppSheet extends StatelessWidget {
                 ],
               ),
             ),
+            // v2.0.119：compact 也必须可滚动。此前 compact 分支用裸 Column，
+            // 横屏播放时可用高度只有 ~360px，GIF 面板（标题+提示+滑块+时间+
+            // 时长+画质+按钮）叠加后超过 maxHeight，顶部标题与底部「开始导出」
+            // 按钮会被 GlassPanel 的 clip 裁掉。改用 Flexible + 可滚动 Column：
+            // 内容少时按 mainAxisSize.min 收拢（外观不变），内容超高时可滚动，
+            // 保证任何屏幕高度都能完整操作。非 compact 分支保持原样。
             if (compact)
-              Padding(
-                padding: const EdgeInsets.only(top: 2, bottom: 10),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: children,
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 2, bottom: 10),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: children,
+                  ),
                 ),
               )
             else
@@ -326,6 +341,13 @@ class AppSheet extends StatelessWidget {
                     children: children,
                   ),
                 ),
+              ),
+            // v2.0.120：页脚放在可滚动内容之外，始终贴底可见。
+            // 内容超高时只有上面那块滚动，主操作按钮不会被裁到视口外。
+            if (footer != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 2, 20, 12),
+                child: footer!,
               ),
           ],
         ),

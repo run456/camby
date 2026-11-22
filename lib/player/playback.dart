@@ -79,6 +79,11 @@ abstract class PlaybackController {
     String? audioCodec,
     PlaybackPlan? plan,
     Map<String, String>? headers,
+
+    /// 起播位置（秒）。MPV 用 Media.start 在 open 阶段直接定位——首帧即从
+    /// 该位置开始，绕开「open 后立刻 seek 被丢弃」（strm 探测未完成时尤其严重）。
+    /// Exo 的 video_player 不支持起播位置，忽略此参数，由页面层 open 后 seek。
+    double startSeconds = 0,
   });
   Future<void> play();
   Future<void> pause();
@@ -228,6 +233,7 @@ class ExoController implements PlaybackController {
     String? audioCodec,
     PlaybackPlan? plan,
     Map<String, String>? headers,
+    double startSeconds = 0,
   }) async {
     // Exo/video_player 没有暴露色调映射或色彩空间参数，plan 对它无意义。
     // HDR/DV 片源由播放决策层强制切到 MPV（见 resolvePlaybackPlan）。
@@ -689,6 +695,7 @@ class MpvController implements PlaybackController {
     String? audioCodec,
     PlaybackPlan? plan,
     Map<String, String>? headers,
+    double startSeconds = 0,
   }) async {
     _lastError = '';
     // libmpv 默认 hwdec=no（纯软解）。设置页「硬件解码优先」打开时走
@@ -766,7 +773,14 @@ class MpvController implements PlaybackController {
       ...?headers,
     };
     _lastHeaders = h;
-    await _player.open(Media(url, httpHeaders: h), play: true);
+    // v2.0.120：用 Media.start 在 open 阶段直接定位。libmpv 把它转成
+    // --start，demuxer 打开后即生效，首帧就从该位置开始。这比 open 完成后
+    // 再 seek 可靠得多——strm 探测期间时间轴还没建立，open 后立刻 seek 会被
+    // mpv 静默丢弃（表现即「跳转未生效」/「切内核从 00:00 重播」）。
+    final start = startSeconds > 0.5
+        ? Duration(milliseconds: (startSeconds * 1000).round())
+        : null;
+    await _player.open(Media(url, httpHeaders: h, start: start), play: true);
     _opened = true;
     // v2.0.91：libmpv 收到 404 时 stream.error 常常是空的，只在日志里留一句。
     // 起播后回读 `path` 属性，`#` 后面那截是 ffmpeg 的错误描述

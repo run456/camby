@@ -128,6 +128,36 @@ void main() {
       expect(BootWatchPolicy.showPluginHint(24.9), isFalse);
       expect(BootWatchPolicy.showPluginHint(25), isTrue);
     });
+
+    test('v2.0.138：strm 片源不自动回退 Exo、不显示切 Exo 按钮', () {
+      // strm 的 302 直链只有 MPV 拉得动，回退/提示切到 Exo 必然失败。
+      expect(
+        BootWatchPolicy.shouldFallback(
+          engine: PlaybackEngine.mpv,
+          alreadyFellBack: false,
+          waitedSecs: 60,
+          isStrm: true,
+        ),
+        isFalse,
+      );
+      expect(
+        BootWatchPolicy.showSwitchButton(
+          engine: PlaybackEngine.mpv,
+          waitedSecs: 60,
+          isStrm: true,
+        ),
+        isFalse,
+      );
+      // 非 strm 行为不变
+      expect(
+        BootWatchPolicy.shouldFallback(
+          engine: PlaybackEngine.mpv,
+          alreadyFellBack: false,
+          waitedSecs: 60,
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('播放器 UA（B 方案）', () {

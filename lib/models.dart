@@ -17,7 +17,7 @@ enum MediaType { movie, series, episode, season }
 /// 单独抽出来是因为鉴权字符串在播放内核、图片加载、资源自检三处都要拼，
 /// 以前每处各自硬编码一个版本号，发版时必漏一处（v2.0.89 的图片头里就
 /// 还留着上一版号）。**发版时只改这里和 pubspec 两处。**
-const String kClientVersion = '2.0.111';
+const String kClientVersion = '2.0.142';
 
 /// 服务器类型：决定默认基础路径
 /// - emby：`/emby`（绿联等 Emby 兼容实现也选它）
@@ -1636,7 +1636,8 @@ class LibraryStats {
   /// 演员影片 Top（全库按参演影片数）
   final List<Map<String, dynamic>> topCast;
 
-  /// 偏好影片 Top（本地 App 播放次数取前 10 部电影）
+  /// 偏好影片 Top（有效播放次数取前 12 部电影，4×3 海报墙）
+  /// 有效次数 = max(服务器 userPlayCount, 本机次数)；v2.0.136 恢复本机参与。
   final List<Map<String, dynamic>> topMovies;
 
   /// 画质规格占比（0-1）
@@ -1669,8 +1670,12 @@ class LibraryStats {
   final String tagSource;
 
   /// [localPlayCounts]：App 本地记录的播放次数（起播一次 +1，落盘持久化，
-  /// 跨设备不共享）。与服务器 `userPlayCount` 取较大值，作为「有效播放次数」，
-  /// 这样本机看过的片一定能进「偏好影片」，其它设备/官方客户端看过的也能纳入。
+  /// 跨设备不共享）。偏好影片的有效次数取 `max(服务器 userPlayCount, 本机次数)`：
+  /// - v2.0.134 曾改为只认服务器，但 App 播放从不向服务器写 PlayCount，
+  ///   纯本机看过的影片（如手机 ipzz-037 12 次）服务器是 0 → 榜单全空；
+  /// - v2.0.136 恢复本机次数参与，保证本机看过的影片一定有数据；
+  /// - 想两端一致时，用 v2.0.135 的「同步次数」按钮把本机次数写服务器即可，
+  ///   写完后服务器也有值，两端同账号读到同一份数据自然一致。
   static LibraryStats compute(
     List<MediaItem> items, [
     Map<String, int>? localPlayCounts,
@@ -1806,14 +1811,17 @@ class LibraryStats {
         )
         .toList();
 
-    // ── 偏好影片：有效播放次数取前 10 部影片（仅电影）──
-    // 有效播放次数 = max(服务器 userPlayCount, 本机本地播放次数)。
-    // 这样：① 在 App 里点开看过的片必然进榜（v2.0.27 只认服务器 PlayCount，
-    //   而很多服务器不会自动给普通播放 +1，导致榜单永远空）；② 其它设备 /
-    //   官方客户端看过的（服务端有 PlayCount）也照常计入；③ 取两者较大值，
-    //   不会因为本机与服务器各记一遍而重复膨胀。
-    // 先筛「电影 + 有效次数 >0」再排序取前 10，保证榜单始终是 10 部影片，
-    // 不会被高播放次数的剧集挤掉名额。
+    // ── 偏好影片：取前 12 部影片（仅电影，4×3 海报墙）──
+    // v2.0.136：有效次数 = max(服务器 userPlayCount, 本机本地播放次数)。
+    // 背景：App 播放从不向服务器写 PlayCount，纯本机看过的影片服务器是 0。
+    // v2.0.134 曾改成只认服务器 → 这些影片全部消失、榜单全空；v2.0.136
+    // 恢复本机次数参与，保证本机看过的影片一定有数据（手机 ipzz-037 12 次
+    // 仍排第一）。要两端一致时用 v2.0.135「同步次数」把本机次数写服务器。
+    // 取两者较大值，不因本机与服务器各记一遍而重复膨胀。
+    //
+    // 先筛「电影 + 有效次数 >0」再排序取前 12，保证榜单始终是 12 部影片，
+    // 不会被高播放次数的剧集挤掉名额。排序按次数降序、次数相同按条目 id
+    // 稳定兜底（见下方 tie-break），保证顺序不依赖 items 的加载顺序。
     final playRanked = <Map<String, dynamic>>[];
     {
       final moviePlays = <Map<String, dynamic>>[];
@@ -1825,11 +1833,16 @@ class LibraryStats {
           moviePlays.add({'item': e, 'count': c});
         }
       }
-      moviePlays.sort(
-        (a, b) => (b['count'] as int).compareTo(a['count'] as int),
-      );
+      moviePlays.sort((a, b) {
+        final byCount = (b['count'] as int).compareTo(a['count'] as int);
+        if (byCount != 0) return byCount;
+        // 次数相同：按条目 id 排，保证顺序稳定（不依赖 items 的加载顺序）
+        return (a['item'] as MediaItem).id.compareTo(
+          (b['item'] as MediaItem).id,
+        );
+      });
       final maxPC = moviePlays.isEmpty ? 1 : moviePlays.first['count'] as int;
-      for (final e in moviePlays.take(10)) {
+      for (final e in moviePlays.take(12)) {
         playRanked.add({
           'item': e['item'],
           'count': e['count'],

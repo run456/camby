@@ -295,13 +295,15 @@ void main() {
       expect(page.contains('kWatchScopeAll'), isTrue);
       expect(page.contains('_pickWatchScope()'), isTrue);
       expect(page.contains('服务器 + 媒体库双重隔离'), isTrue);
-      expect(page.contains('posterUrlAtWidth(e.posterUrl, 1200)'), isTrue);
-      expect(page.contains('FilterQuality.high'), isTrue);
-      expect(page.contains('memWidth: 1200'), isTrue);
-      expect(page.contains('fullResDiskCache: true'), isTrue);
-      expect(page.contains('memWidth: 480'), isFalse);
-      expect(page.contains("durationLabel.isEmpty ? '时长未记'"), isTrue);
-      expect(page.contains('toImage(pixelRatio: 3.0)'), isTrue);
+      // v2.0.133：海报渲染/分享实现抽到公共卡片，三处共用；角标统一为次数
+      expect(page.contains(r"badge: '${counts[e.itemId] ?? 0} 次',"), isTrue);
+      final card = src('lib/widgets/poster_wall_card.dart');
+      expect(card.contains('posterUrlAtWidth(item.posterUrl, 1200)'), isTrue);
+      expect(card.contains('FilterQuality.medium'), isTrue);
+      expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);
+      expect(card.contains('fullResDiskCache: true'), isTrue);
+      expect(card.contains('memWidth: 1200'), isFalse);
+      expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
 
       final stats = src('lib/pages/stats_page.dart');
       expect(stats.contains('widget.state.scopedStats'), isTrue);
@@ -309,12 +311,12 @@ void main() {
     });
 
     test('版本与验证文档同步到 v2.0.102', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.111+311'), isTrue);
-      expect(src('README.md').contains('v2.0.111 (311)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.111 (311)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
+      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
       expect(src('VERIFICATION.md').contains('§112'), isTrue);
       expect(
-        src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.111'),
+        src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.142'),
         isTrue,
       );
     });
@@ -326,11 +328,12 @@ void main() {
         s.contains('widget.fullResDiskCache ? null : widget.memWidth'),
         isTrue,
       );
-      // 海报墙：内存按 1200 解码（满足性能审计），磁盘那份不二次编码
-      final page = src('lib/pages/watch_calendar_page.dart');
-      expect(page.contains('memWidth: 1200'), isTrue);
-      expect(page.contains('fullResDiskCache: true'), isTrue);
-      expect(page.contains('memWidth: 480'), isFalse);
+      // v2.0.142：海报墙内存解码按列数收紧（480/600），磁盘那份仍不二次编码
+      // 公共卡片三处共用，解码/缓存参数集中在卡片里
+      final card = src('lib/widgets/poster_wall_card.dart');
+      expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);
+      expect(card.contains('fullResDiskCache: true'), isTrue);
+      expect(card.contains('memWidth: 1200'), isFalse);
     });
   });
 }

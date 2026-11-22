@@ -62,38 +62,50 @@ void main() {
       expect(seg.contains('showToast'), isTrue);
     });
 
-    test('v2.0.103：封面改单张完整海报（原 _layer 堆叠已移除）', () {
+    test('v2.0.120：封面改宽幅拼接缩略图，扇形扑克旧实现全部移除', () {
+      // 旧的整张 cover + 二次裁切实现（_layer）不得复辟
       expect(
         pageSrc.contains('Widget _layer(int depth'),
         isFalse,
-        reason: '扇形叠放会互相遮挡并二次裁切封面',
+        reason: '旧 _layer 会互相遮挡并二次裁切封面',
       );
       final idx = pageSrc.indexOf('class _StackTile');
       expect(idx, greaterThanOrEqualTo(0));
       final end = pageSrc.indexOf('Widget get _placeholder', idx);
       final seg = pageSrc.substring(idx, end);
-      expect(seg.contains('BoxFit.contain'), isTrue);
-      expect(
-        seg.contains('Alignment.bottomCenter'),
-        isFalse,
-        reason: '海报按 2:3 铺满卡片，不再贴底缩放堆叠',
-      );
-      // v1.7.66 的教训：内部 Center 会把海报再次居中，仍禁止
-      expect(seg.contains('Center('), isFalse);
+      // 拼接缩略图：v2.0.124 固定 3 格等宽并排 + 格间分隔线，cover 取中段。
+      expect(seg.contains('_posterStrip('), isTrue);
+      expect(seg.contains('List<MediaItem?>.generate(3,'), isTrue,
+          reason: '固定 3 格，不随影片数变化');
+      expect(seg.contains('Container(width: 1,'), isTrue,
+          reason: '格间分隔线');
+      expect(seg.contains('BoxFit.cover'), isTrue);
+      expect(seg.contains('Expanded('), isTrue);
+      // v2.0.122：去掉倒影，改细描边
+      expect(seg.contains('Matrix4.diagonal3Values(1, -1, 1)'), isFalse,
+          reason: '倒影已移除');
+      expect(seg.contains('Border.all('), isTrue, reason: '细描边');
+      // 扇形扑克旧实现不得残留
+      expect(seg.contains('_pokerLayer('), isFalse);
+      expect(seg.contains('Transform.rotate('), isFalse);
+      expect(seg.contains('BoxFit.contain'), isFalse);
     });
 
-    test('新建收藏夹卡图标还原为 40（外框由 FractionallySizedBox 缩小）', () {
+    test('v2.0.122：新建收藏夹卡与收藏夹同款缩略图卡（非虚线框）', () {
       final newIdx = pageSrc.indexOf('class _NewFolderTile');
       final seg = pageSrc.substring(newIdx);
       final m = RegExp(r'width: (\d+),\s*\n\s*height: \d+,').firstMatch(seg);
       expect(m, isNotNull);
-      expect(int.parse(m!.group(1)!), 40, reason: '内部按钮还原 v1.7.63 尺寸');
+      expect(int.parse(m!.group(1)!), 40, reason: '中间加号按钮 40 尺寸');
+      expect(seg.contains('ColorFiltered('), isTrue, reason: '置灰封面预览');
+      expect(seg.contains('_stripFrom('), isTrue, reason: '同款拼接缩略图');
+      expect(seg.contains('Icons.add_rounded'), isTrue);
       expect(
         seg.contains('FractionallySizedBox'),
-        isTrue,
-        reason: '虚线外框必须缩到 0.85 与海报卡一致',
+        isFalse,
+        reason: '旧虚线框已移除',
       );
-      expect(seg.contains('heightFactor: 0.85'), isTrue);
+      expect(seg.contains('heightFactor: 0.85'), isFalse);
     });
   });
 }

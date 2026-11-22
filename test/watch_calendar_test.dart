@@ -696,8 +696,79 @@ void main() {
       expect(s.contains('final events = <WatchEvent>[];'), isTrue);
       expect(s.contains('events: events,'), isTrue);
       expect(s.contains('source: WatchSource.activity'), isTrue);
-      expect(s.contains('只起播、没有 Stop 配对的观看'), isTrue);
+      expect(s.contains('只起播、没配上 Stop 的会话'), isTrue);
       expect(s.contains("import 'watch_history.dart';"), isTrue);
+      // v2.0.121：时间线配对取代按索引配对，杜绝「263 分钟」假时长。
+      expect(s.contains('pairPlaybackSessions('), isTrue);
+      expect(s.contains('final s = starts[id]!..sort();'), isFalse,
+          reason: '按索引配对必须移除');
+    });
+
+    test('v2.0.121：活动日志时间线配对——乱序/缺 Stop/秒级精度/异常封顶', () {
+      final t = DateTime.utc;
+      // 正常一组 Start→Stop：秒级精度，几十秒也能累计成零点几分钟。
+      final one = pairPlaybackSessions(
+        [t(2026, 11, 17, 10, 0, 0)],
+        [t(2026, 11, 17, 10, 0, 40)],
+      );
+      expect(one.length, 1);
+      expect(one.first.minutes, closeTo(40 / 60, 0.001));
+
+      // 同片多次：两组 Start/Stop 各自乱序，时间线配对必须一一对应，
+      // 不再把最早 Start 配给最晚 Stop（旧算法会算出横跨几小时的假时长）。
+      final multi = pairPlaybackSessions(
+        [t(2026, 11, 17, 10, 5, 0), t(2026, 11, 17, 9, 0, 0)],
+        [t(2026, 11, 17, 10, 5, 30), t(2026, 11, 17, 9, 0, 20)],
+      );
+      expect(multi.length, 2);
+      expect(multi.map((e) => e.minutes).toList()
+        ..sort(),
+        {20 / 60, 30 / 60}.toList()..sort());
+
+      // 缺 Stop：连续两个 Start，前一个记 0 分钟，绝不和后来的 Stop 错配。
+      final missing = pairPlaybackSessions(
+        [t(2026, 11, 17, 8, 0, 0), t(2026, 11, 17, 12, 0, 0)],
+        [t(2026, 11, 17, 12, 0, 30)],
+      );
+      expect(missing.length, 2);
+      expect(missing.first.minutes, 0);
+      expect(missing.last.minutes, closeTo(30 / 60, 0.001));
+
+      // 落单 Stop（无 Start）忽略；异常超长会话封顶为 0（杜绝 263 分钟）。
+      final dirty = pairPlaybackSessions(
+        [t(2026, 11, 17, 1, 0, 0)],
+        [t(2026, 11, 17, 1, 0, 10), t(2026, 11, 17, 20, 0, 0)],
+      );
+      expect(dirty.where((e) => e.minutes > 0).length, 1);
+      expect(dirty.first.minutes, closeTo(10 / 60, 0.001));
+      final absurd = pairPlaybackSessions(
+        [t(2026, 11, 16, 0, 0, 0)],
+        [t(2026, 11, 17, 4, 23, 0)], // 28 小时
+      );
+      expect(absurd.single.minutes, 0);
+    });
+
+    test('v2.0.121：同片当天合并——时长累加/进度取最大/次数', () {
+      final base = DateTime(2026, 11, 17);
+      final events = [
+        WatchEvent(itemId: 'ipzz037', name: 'IPZZ-037', date: '2026-11-17',
+            minutes: 3, progress: 0.2, startAt: base.add(const Duration(hours: 9)),
+            source: WatchSource.activity),
+        WatchEvent(itemId: 'ipzz037', name: 'IPZZ-037', date: '2026-11-17',
+            minutes: 4, progress: 0.5, startAt: base.add(const Duration(hours: 10)),
+            source: WatchSource.activity),
+        WatchEvent(itemId: 'other', name: '另一部', date: '2026-11-17',
+            minutes: 41, progress: 0, startAt: base.add(const Duration(hours: 8)),
+            source: WatchSource.activity),
+      ];
+      final merged = mergeDayEventsByItem(events);
+      expect(merged.length, 2, reason: '两部片合并成两条');
+      final g = merged.firstWhere((e) => e.event.itemId == 'ipzz037');
+      expect(g.times, 2);
+      expect(g.event.minutes, closeTo(7, 0.001), reason: '时长累加');
+      expect(g.event.progress, closeTo(0.5, 0.001), reason: '进度取最大');
+      // 按最近起播倒序：IPZZ-037（10 点）排在 another（8 点）前
+      expect(merged.first.event.itemId, 'ipzz037');
     });
 
     test('app_state：起播/退出配对、落盘、恢复、一年回填都在', () {
@@ -743,13 +814,19 @@ void main() {
       expect(stats.contains('if (_mode == StatsMode.calendar)'), isTrue);
       expect(stats.contains('StatsModeSegment('), isTrue);
       final page = src('lib/pages/watch_calendar_page.dart');
-      expect(page.contains('enum StatsMode { calendar, insight }'), isTrue);
-      expect(page.contains('RepaintBoundary('), isTrue);
-      expect(page.contains('toImage(pixelRatio: 3.0)'), isTrue);
-      expect(page.contains('SharePlus.instance.share('), isTrue);
+      // v2.0.130：新增 year（观影年报），enum 拆为多行注释 + 三值声明
+      expect(
+        page.contains('enum StatsMode { calendar, insight, year }'),
+        isTrue,
+      );
+      // v2.0.133：海报墙走公共整行区块（内部含 RepaintBoundary）
+      expect(page.contains('PosterWallSection('), isTrue);
+      final card = src('lib/widgets/poster_wall_card.dart');
+      expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
+      expect(card.contains('SharePlus.instance.share('), isTrue);
       expect(page.contains('backfillWatchHistory()'), isTrue);
       expect(page.contains('最近一年'), isTrue);
-      expect(page.contains('数据口径：本机播放记录'), isTrue);
+      expect(page.contains('数据从哪来：优先读服务器上的真实播放记录'), isTrue);
       expect(page.contains('服务器 + 媒体库双重隔离 · 只统计当前范围'), isTrue);
       // v2.0.106：日历页双分段与数据洞察页统一满宽通栏，平板不再限死 320px。
       expect(page.contains('width: double.infinity,'), isTrue);
@@ -758,10 +835,10 @@ void main() {
       expect(page.contains('_scopeChip()'), isTrue);
       expect(page.contains('_WatchScopeSheet('), isTrue);
       expect(page.contains('kWatchScopeAll'), isTrue);
-      expect(page.contains('posterUrlAtWidth(e.posterUrl, 1200)'), isTrue);
-      expect(page.contains('memWidth: 1200'), isTrue);
-      expect(page.contains('fullResDiskCache: true'), isTrue);
-      expect(page.contains('memWidth: 480'), isFalse);
+      expect(card.contains('posterUrlAtWidth(item.posterUrl, 1200)'), isTrue);
+      expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);
+      expect(card.contains('fullResDiskCache: true'), isTrue);
+      expect(card.contains('memWidth: 1200'), isFalse);
       expect(stats.contains('widget.state.scopedStats'), isTrue);
       expect(stats.contains('widget.state.scopedItems'), isTrue);
       // 明确不做的东西不能偷偷混进来
@@ -769,21 +846,179 @@ void main() {
       expect(page.contains('追剧更新'), isFalse);
     });
 
+    test('v2.0.126：统计页 header 随页整体滚动 + 偏好影片网格铺满左对齐', () {
+      final stats = src('lib/pages/stats_page.dart');
+      final cal = src('lib/pages/watch_calendar_page.dart');
+      // header 作为滚动流第一个 item，随页整体滚动（不再钉顶固定）。
+      expect(stats.contains('headerBuilder'), isTrue,
+          reason: '洞察页把 header 作为首项插入滚动列表');
+      expect(stats.contains('final allRows = <WidgetBuilder>[...headerBuilder, ...rows]'),
+          isTrue, reason: 'header 与内容排在同一滚动流，物理不重叠不盖 tab');
+      expect(stats.contains('header: _statsHeader(),'), isTrue,
+          reason: 'v2.0.133：日历页 header 不再双层 horizontal padding，与日历卡片同宽');
+      expect(stats.contains('header: Padding('), isFalse,
+          reason: 'v2.0.133：去掉双层 padding，tab 不再比日历卡片窄');
+      expect(cal.contains('final Widget? header;'), isTrue);
+      expect(cal.contains('widget.header ?? (widget.showHeader ? _header() : null)'),
+          isTrue, reason: '外部 header 优先，作为滚动流第一项');
+      expect(stats.contains('_kStatsHeaderH'), isFalse,
+          reason: '旧 Stack+Positioned 固定 header 方案已移除');
+      // 偏好影片：v2.0.133 起与月报共用深色 4×3 公共卡片，去掉单张分享
+      final card = src('lib/widgets/poster_wall_card.dart');
+      expect(stats.contains("import '../widgets/poster_wall_card.dart';"), isTrue);
+      expect(stats.contains('_TopMovies(') &&
+          stats.contains('widget.state.topMoviesFromEvents('), isTrue,
+          reason: 'v2.0.137：偏好影片改用事件流全时段聚合，与年报/月报同源');
+      expect(card.contains('static const int columns = 4;'), isTrue);
+      expect(card.contains('static const int rows = 3;'), isTrue);
+      expect(card.contains('static const int maxItems = columns * rows;'), isTrue);
+      expect(card.contains("'Camby · 我的观影日历'"), isTrue);
+      expect(stats.contains('分享 TOP 图'), isFalse);
+      expect(stats.contains('_share(singleIndex: i)'), isFalse);
+      expect(stats.contains('WrapAlignment.center'), isFalse);
+    });
+
+    test('v2.0.133：观影年报 tab + 海报墙次数Top12(4×3) + 三处共用海报卡', () {
+      final stats = src('lib/pages/stats_page.dart');
+      final cal = src('lib/pages/watch_calendar_page.dart');
+      final wh = src('lib/watch_history.dart');
+      final yr = src('lib/pages/year_report_page.dart');
+      final card = src('lib/widgets/poster_wall_card.dart');
+      // 年报：第三 tab + YearSummary + 全年视图 + 分享
+      expect(cal.contains('enum StatsMode { calendar, insight, year }'), isTrue);
+      expect(cal.contains('观影年报'), isTrue);
+      expect(wh.contains('class YearSummary'), isTrue);
+      expect(wh.contains('YearSummary year(int year)'), isTrue);
+      expect(stats.contains('if (_mode == StatsMode.year)'), isTrue);
+      expect(stats.contains("import 'year_report_page.dart';"), isTrue);
+      expect(yr.contains('class YearReportView'), isTrue);
+      expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
+      // 海报墙：观看次数降序 Top12（4×3）
+      expect(cal.contains('counts[b]!.compareTo(counts[a]!)'), isTrue);
+      expect(cal.contains('for (final id in topIds.take(PosterWallCard.maxItems))'), isTrue);
+      expect(yr.contains('for (final e in ranked.take(PosterWallCard.maxItems))'), isTrue);
+      // 三处共用同一张卡：高清请求 / 原图磁盘缓存 / 深色底 / 品牌落款
+      expect(card.contains('posterUrlAtWidth(item.posterUrl, 1200)'), isTrue);
+      expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);
+      expect(card.contains('fullResDiskCache: true'), isTrue);
+      expect(card.contains('Color(0xFF16223C)'), isTrue);
+      expect(card.contains("'Camby · 我的观影日历'"), isTrue);
+      expect(stats.contains('分享 TOP 图'), isFalse);
+      expect(stats.contains('_share(singleIndex: i)'), isFalse);
+    });
+
+    test('v2.0.133：三处 4×3 通栏 + 年报背景统一 + 深色分享图/问号口径', () {
+      final stats = src('lib/pages/stats_page.dart');
+      final cal = src('lib/pages/watch_calendar_page.dart');
+      final yr = src('lib/pages/year_report_page.dart');
+      final card = src('lib/widgets/poster_wall_card.dart');
+      final help = src('lib/widgets/explain_button.dart');
+      // ① 三处统一 4×3=12 部 / 筛选栏通栏 / 三 tab 同宽（去掉双层 padding）
+      expect(cal.contains('for (final id in topIds.take(PosterWallCard.maxItems))'), isTrue);
+      expect(yr.contains('for (final e in ranked.take(PosterWallCard.maxItems))'), isTrue);
+      expect(stats.contains('widget.movies.take(PosterWallCard.maxItems)'), isTrue);
+      expect(card.contains('static const int columns = 4;'), isTrue);
+      expect(card.contains('static const int rows = 3;'), isTrue);
+      expect(cal.contains('_scopeChip(fullWidth: true)'), isTrue);
+      expect(stats.contains('header: _statsHeader(),'), isTrue);
+      expect(stats.contains('header: Padding('), isFalse);
+      // ② 年报背景与日历/洞察统一为同一层液态背景
+      expect(stats.contains('const Positioned.fill(child: _LiquidBackground()),'),
+          isTrue);
+      expect(yr.contains('class _YearBg'), isFalse,
+          reason: '年报不再自画静态渐变背景');
+      // ③ 旧的 3×3 / 单张分享实现全部移除
+      expect(yr.contains('crossAxisCount: 3,'), isFalse);
+      expect(yr.contains('crossAxisCount: wide ? 5 : 4,'), isFalse);
+      expect(stats.contains('_share(singleIndex: i)'), isFalse);
+      // ④ 分享图自带深色底 + 品牌落款
+      expect(yr.contains('观影年报 · 我的年度记录'), isTrue);
+      expect(card.contains("'Camby · 我的观影日历'"), isTrue);
+      // ⑤ 热力柱子加左右间隔，不再黏连
+      expect(yr.contains('margin: const EdgeInsets.symmetric(horizontal: 3),'),
+          isTrue);
+      // ⑥ 月报 / 年报标题行的问号口径弹窗（复用 showAppDialog）
+      expect(cal.contains('kMonthlyExplain'), isTrue);
+      expect(yr.contains('kYearTopExplain'), isTrue);
+      expect(help.contains('class ExplainButton'), isTrue);
+      expect(help.contains('showAppDialog<void>'), isTrue);
+      // ⑦ 通俗口径文案与 12 部口径同步
+      expect(help.contains('前 12 部'), isTrue);
+      expect(help.contains('4 列 × 3 行'), isTrue);
+      expect(cal.contains('数据口径：本机播放记录（精确）'), isFalse);
+      expect(yr.contains('口径：统计范围'), isFalse);
+    });
+
+    test('v2.0.133：三处海报墙平板通栏 + 大屏限宽居中 + 角标统一次数', () {
+      final card = src('lib/widgets/poster_wall_card.dart');
+      final stats = src('lib/pages/stats_page.dart');
+      final cal = src('lib/pages/watch_calendar_page.dart');
+      final yr = src('lib/pages/year_report_page.dart');
+      final help = src('lib/widgets/explain_button.dart');
+      // ① 公共整行区块：Center + 限宽 + RepaintBoundary + Card
+      expect(card.contains('class PosterWallSection'), isTrue);
+      expect(card.contains('kPosterWallWideMaxWidth = 1160.0'), isTrue,
+          reason: 'v2.0.141：平板 6×2 后限宽放宽到 1160');
+      expect(card.contains('const BoxConstraints(maxWidth: kPosterWallWideMaxWidth)'),
+          isTrue);
+      expect(card.contains('if (screenW < kPosterWallTabletBreakpoint) return card;'),
+          isTrue, reason: '仅平板限宽，手机端不限制仍通栏铺满');
+      // ② 三处都改用 PosterWallSection，替换手写 RepaintBoundary+Card
+      expect(cal.contains('PosterWallSection('), isTrue);
+      expect(stats.contains('PosterWallSection('), isTrue);
+      expect(yr.contains('PosterWallSection('), isTrue);
+      // ③ 平板分栏：偏好影片整行；概览/海报墙整行（去掉旧 6:6 配对）
+      expect(stats.contains('widget.state.topMoviesFromEvents(') &&
+          stats.contains('isCard: false,'), isTrue);
+      expect(stats.contains('void flushCards()'), isTrue,
+          reason: '顺序遍历 + 就地整行，整行项不再被提到顶部');
+      expect(cal.contains('proportionalRow(context, summaryCard, posterCard,'),
+          isFalse);
+      // ④ 三处角标统一为观看次数（月报原为时长）
+      expect(card.contains('角标文字由调用方决定（v2.0.133 起三处统一为观看次数）'),
+          isTrue);
+      expect(cal.contains(r"badge: '${counts[e.itemId] ?? 0} 次',"), isTrue);
+      expect(stats.contains("badge: '\${(m['count'] as int?) ?? 0} 次',"), isTrue);
+      expect(yr.contains("badge: '\$count 次',"), isTrue);
+      // ⑤ 口径文案同步：月报角标说明改为次数
+      expect(help.contains('角标看次数：海报右上角显示这部片这个月看了几次'), isTrue);
+    });
+
+    test('v2.0.127：统计页「同步记录」按钮 + AppState.syncWatchData', () {
+      final stats = src('lib/pages/stats_page.dart');
+      final state = src('lib/app_state.dart');
+      // 公开同步方法：复用 _loadPlayback，notifyListeners 触发统计页自动刷新
+      expect(state.contains('Future<bool> syncWatchData() async'), isTrue,
+          reason: 'AppState 暴露公开同步方法');
+      expect(state.contains('await _loadPlayback();'), isTrue,
+          reason: '同步复用的拉取逻辑');
+      // 统计页 header 同步按钮
+      expect(stats.contains("import '../widgets/liquid_press.dart';"), isTrue);
+      expect(stats.contains("import '../widgets/glass_toast.dart';"), isTrue);
+      expect(stats.contains('bool _syncing = false;'), isTrue);
+      expect(stats.contains('Future<void> _syncRecords() async'), isTrue);
+      expect(stats.contains('widget.state.syncWatchData()'), isTrue);
+      expect(stats.contains('Icons.sync_rounded'), isTrue);
+      expect(stats.contains("message: '同步观看记录'"), isTrue);
+      expect(stats.contains('观看记录已同步'), isTrue);
+    });
+
     test('版本与文档同步到 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.111+311'), isTrue);
-      expect(src('README.md').contains('v2.0.111 (311)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.111 (311)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
+      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
       expect(src('VERIFICATION.md').contains('§100'), isTrue);
       expect(src('VERIFICATION.md').contains('§109'), isTrue);
       expect(
-        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.111 "),
+        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.142 "),
         isTrue,
       );
     });
   });
 
   group('统计页 · 双分段（widget）', () {
-    testWidgets('默认落观影日历，切到数据洞察才显示原卡片', (tester) async {
+    testWidgets('v2.0.124：固定「数据统计」header，切 tab 只换下方内容不跳动',
+        (tester) async {
       SharedPreferences.setMockInitialValues({});
       AppState.disablePersistence = true;
       final state = AppState();
@@ -796,15 +1031,20 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 150));
       }
+      // 标题与两个 tab 恒定：默认落观影日历，两个子页共用同一个固定 header。
+      expect(find.text('数据统计'), findsOneWidget);
       expect(find.text('观影日历'), findsWidgets);
       expect(find.text('数据洞察'), findsOneWidget);
-      expect(find.text('数据总结'), findsNothing);
+      // 洞察页内容（概览分区标题）此时还没出现。
+      expect(find.text('概览 · 一屏看全局'), findsNothing);
 
       await tester.tap(find.text('数据洞察'));
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 150));
       }
-      expect(find.text('数据总结'), findsOneWidget);
+      // 切 tab 后 header 原地不动，只把 body 换成洞察页卡片。
+      expect(find.text('数据统计'), findsOneWidget);
+      expect(find.text('概览 · 一屏看全局'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

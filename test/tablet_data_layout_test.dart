@@ -51,34 +51,51 @@ void main() {
   });
 
   group('源码守卫', () {
-    test('stats_page：卡片两两打包成行 + 概览半幅 + 底部常量，懒构造保留', () {
+    test('stats_page：v2.0.130 自然高度比例行 + 概览整行 + 限宽居中，懒构造保留', () {
       final s = File('lib/pages/stats_page.dart').readAsStringSync();
       // 守卫要求保留的懒构造骨架
       expect(s.contains('final cells = <_StatCell>['), isTrue);
-      expect(s.contains('itemBuilder: (ctx, i) => rows[i](ctx)'), isTrue);
+      expect(s.contains('itemBuilder: (ctx, i) => allRows[i](ctx)'), isTrue);
       expect(s.contains('List<WidgetBuilder> _tabletColumns('), isTrue);
       expect(s.contains('if (c.spacer) continue'), isTrue);
       expect(s.contains('if (w is SizedBox) continue'), isFalse);
-      // 新布局
-      expect(s.contains('equalHeightRow(context, left(context), right?.call(context))'), isTrue);
-      expect(s.contains('half: 0'), isTrue);
-      expect(s.contains('half: 1'), isTrue);
-      expect(s.contains('static const _halfCardH = 78.0'), isTrue);
-      expect(s.contains('bare: true'), isTrue);
+      // v2.0.130 新布局：比例行（自然高度，不强制拉伸）+ 概览整行单卡 + 限宽
+      expect(
+        s.contains('proportionalRow(context, left(context), right?.call(context))'),
+        isTrue,
+      );
+      expect(s.contains('equalHeightRow(context, left(context)'), isFalse);
+      expect(s.contains('isCard: wide ? false : true'), isTrue,
+          reason: '平板概览整行单卡，独占一行不与别的卡并排');
+      expect(s.contains('half: 0'), isFalse);
+      expect(s.contains('half: 1'), isFalse);
+      expect(s.contains('kTabletContentMaxWidth'), isTrue,
+          reason: '平板内容限宽居中');
       expect(s.contains('kFloatingNavInset'), isTrue);
     });
 
-    test('watch_calendar_page：两行按行配对 + 卡内守卫不被动 + 底部常量', () {
+    test('watch_calendar_page：v2.0.133 日历7:5 + 概览/海报墙整行 + 筛选栏通栏', () {
       final s = File('lib/pages/watch_calendar_page.dart').readAsStringSync();
-      expect(s.contains('equalHeightRow(context, calendarCard, dayCard)'), isTrue);
-      expect(s.contains('equalHeightRow(context, summaryCard, posterCard)'), isTrue);
+      expect(
+        s.contains('proportionalRow(context, calendarCard, dayCard,\n            leftFlex: 7, rightFlex: 5)'),
+        isTrue,
+      );
+      // v2.0.133：概览与海报墙不再 6:6 配对，各自独占整行（消除概览下方留白）
+      expect(s.contains('proportionalRow(context, summaryCard, posterCard,'), isFalse);
+      expect(s.contains('\n        summaryCard,\n'), isTrue);
+      expect(s.contains('\n        posterCard,\n'), isTrue);
+      expect(s.contains('_scopeChip(fullWidth: wide)'), isTrue,
+          reason: '平板库筛选栏通栏，与日历卡同宽');
+      expect(s.contains('kTabletContentMaxWidth'), isTrue);
       expect(s.contains('kFloatingNavInset'), isTrue);
-      // 卡内实现绝不能因布局重构被改动
-      expect(s.contains('RepaintBoundary('), isTrue);
-      expect(s.contains('toImage(pixelRatio: 3.0)'), isTrue);
-      expect(s.contains('memWidth: 1200'), isTrue);
-      expect(s.contains('memWidth: 480'), isFalse);
-      expect(s.contains('posterUrlAtWidth(e.posterUrl, 1200)'), isTrue);
+      // 海报墙走公共整行区块（含 RepaintBoundary + 大屏限宽居中）
+      expect(s.contains('PosterWallSection('), isTrue);
+      // v2.0.132：海报渲染/分享实现抽到公共卡片，三处共用
+      final card = File('lib/widgets/poster_wall_card.dart').readAsStringSync();
+      expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
+      expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);
+      expect(card.contains('memWidth: 1200'), isFalse);
+      expect(card.contains('posterUrlAtWidth(item.posterUrl, 1200)'), isTrue);
     });
   });
 
@@ -101,8 +118,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 150));
       }
-      // 默认落观影日历：日历+当日、概览+海报墙 两行等高。
-      expect(find.byType(IntrinsicHeight), findsNWidgets(2));
+      // v2.0.133：默认落观影日历——日历+当日 1 行等高；概览与海报墙改为整行。
+      expect(find.byType(IntrinsicHeight), findsNWidgets(1));
       expect(tester.takeException(), isNull);
 
       // 切到数据洞察：概览两张半幅卡 + 其余卡片两两成行。

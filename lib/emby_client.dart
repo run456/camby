@@ -952,6 +952,28 @@ class EmbyServer {
     }
   }
 
+  /// 直接写服务器播放次数（v2.0.135：手动「本机次数补写服务器」）。
+  ///
+  /// 走与 reportProgress/markPlayed 相同的 UserData 直写端点，body 带
+  /// `PlayCount`。Emby 官方开发者确认该端点可更新整个 UserData 对象，
+  /// `UserItemDataDto.PlayCount` 是可写字段。调用方须自行保证传入的是
+  /// `max(服务器值, 本机值)`——本方法不读服务器、不做比较，只按传入值写。
+  ///
+  /// 仅由用户手动触发的同步流程调用，不在播放/启动时自动写。
+  Future<bool> setPlayCount(String itemId, int count) async {
+    final uid = _userId;
+    if (_token == null || uid == null || itemId.isEmpty || count < 0) {
+      return false;
+    }
+    final body = <String, dynamic>{'ItemId': itemId, 'PlayCount': count};
+    try {
+      await _postJson('$baseUrl/Users/$uid/Items/$itemId/UserData', body);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 带鉴权头 + 忽略自签证书的 JSON POST（仅上报进度使用）
   ///
   /// 与旧实现的关键差异：**校验 HTTP 状态码**。旧版 `await res.drain()` 把
@@ -1972,7 +1994,13 @@ class EmbyServer {
     final origin = '${secure ? 'https' : 'http'}://$host:$port';
     final bases = <String>[baseUrl];
     if (origin != baseUrl) bases.add(origin);
-    const childFields = 'Path,ExtraType,MediaSources,MediaStreams,Overview';
+    // v2.0.139：显式要 Path / MediaSources / Container。
+    // 否则预告片条目的 filePath 为空、container 落默认 MKV，isStrm 判成
+    // false —— v2.0.138 的「strm 强制 MPV / 不回退 Exo」对 strm 预告片
+    // 全部落空，表现就是「strm 预告片依旧不出来」。
+    const childFields =
+        'Path,ExtraType,MediaSources,MediaStreams,Container,Overview,RunTimeTicks';
+    final probeQuery = <String, String>{'Fields': childFields};
     final probes = <_TrailerProbe>[];
     for (final b in bases) {
       final tag = b == baseUrl ? '' : '[根] ';
@@ -1981,15 +2009,21 @@ class EmbyServer {
           _TrailerProbe(
             '${tag}Items/{id}/LocalTrailers',
             '$b/Items/$itemId/LocalTrailers',
+            query: probeQuery,
           ),
         )
         ..add(
-          _TrailerProbe('${tag}Items/{id}/Trailer', '$b/Items/$itemId/Trailer'),
+          _TrailerProbe(
+            '${tag}Items/{id}/Trailer',
+            '$b/Items/$itemId/Trailer',
+            query: probeQuery,
+          ),
         )
         ..add(
           _TrailerProbe(
             '${tag}Items/{id}/SpecialFeatures',
             '$b/Items/$itemId/SpecialFeatures',
+            query: probeQuery,
             filter: true,
           ),
         )
@@ -1997,12 +2031,14 @@ class EmbyServer {
           _TrailerProbe(
             '${tag}Users/{uid}/Items/{id}/LocalTrailers',
             '$b/Users/$_userId/Items/$itemId/LocalTrailers',
+            query: probeQuery,
           ),
         )
         ..add(
           _TrailerProbe(
             '${tag}Users/{uid}/Items/{id}/SpecialFeatures',
             '$b/Users/$_userId/Items/$itemId/SpecialFeatures',
+            query: probeQuery,
             filter: true,
           ),
         );
@@ -2113,7 +2149,9 @@ class EmbyServer {
             'userId': _userId!,
             'Recursive': 'true',
             'IncludeItemTypes': types,
-            'Fields': 'Path,ExtraType',
+            // v2.0.139：补 MediaSources / Container，让 strm 预告片也能
+            // 被 isStrm 识别（Path 后缀或容器名任一命中即可）。
+            'Fields': 'Path,ExtraType,MediaSources,Container',
           },
         );
         final hits = _parseAnyItems(
@@ -3425,7 +3463,12 @@ class EmbyServer {
               !mineOnly || myId == null || uidNorm == null || uidNorm == myId;
           if (!mine) continue;
           matched++;
-          final d = DateTime.tryParse((r['Date'] ?? '').toString());
+          // v2.0.129：活动日志 Date 是服务器 UTC（如 2026-11-17T22:08:00Z，
+          // 对应北京时间 11/18 06:08）。DateTime.tryParse 得到的是 UTC DateTime，
+          // 若直接用于 _dayKey / hours 会按 UTC 归到「前一天」，导致本地当天
+          // 早上看的片被记到昨天——用户看到「今日观影记录为空」但服务器有记录。
+          // 统一转本地时区后再计次、算时段、配对、归日。
+          final d = DateTime.tryParse((r['Date'] ?? '').toString())?.toLocal();
           final itemId = (r['ItemId'] ?? '').toString();
           if (type.contains('start')) {
             // 只按开始事件计次，避免 Start/Stop 翻倍
@@ -3452,37 +3495,27 @@ class EmbyServer {
         double minutes = 0;
         final dailyMinutes = <String, double>{};
         final events = <WatchEvent>[];
+        // v2.0.121：改用时间线配对（pairPlaybackSessions），不再把
+        // starts/stops 各自排序后按索引配。索引配对在事件缺失/乱序时会把
+        // 很早的 Start 配给很晚的 Stop，算出「263 分钟」的假时长；
+        // 新函数秒级计时、丢孤立 Stop、异常会话记 0。
         for (final id in starts.keys) {
-          final s = starts[id]!..sort();
-          final e = (stops[id] ?? [])..sort();
-          for (var i = 0; i < s.length && i < e.length; i++) {
-            final diff = e[i].difference(s[i]).inMinutes;
-            final valid = diff > 0 && diff < 24 * 60;
-            if (valid) {
-              minutes += diff;
-              final k = _dayKey(s[i]);
-              dailyMinutes[k] = (dailyMinutes[k] ?? 0) + diff;
+          final sessions = pairPlaybackSessions(starts[id]!, stops[id] ?? const []);
+          for (final sess in sessions) {
+            final k = _dayKey(sess.start);
+            if (sess.minutes > 0) {
+              minutes += sess.minutes;
+              dailyMinutes[k] = (dailyMinutes[k] ?? 0) + sess.minutes;
             }
+            // 只起播、没配上 Stop 的会话也留一条 0 分钟事件，
+            // 让日历上「那天看了什么」不空白（时长未知，不凭空估算）。
             events.add(
               WatchEvent(
                 itemId: id,
                 name: '', // 片名由 AppState 用库条目 / 反查表补全
-                date: _dayKey(s[i]),
-                minutes: valid ? diff.toDouble() : 0,
-                startAt: s[i],
-                source: WatchSource.activity,
-              ),
-            );
-          }
-          // 只起播、没有 Stop 配对的观看：仍要在日历上留下一条记录，
-          // 时长记 0（不凭空估算），否则「那天看了什么」会整片空白。
-          for (var i = e.length; i < s.length; i++) {
-            events.add(
-              WatchEvent(
-                itemId: id,
-                name: '',
-                date: _dayKey(s[i]),
-                startAt: s[i],
+                date: k,
+                minutes: sess.minutes,
+                startAt: sess.start,
                 source: WatchSource.activity,
               ),
             );
@@ -3507,8 +3540,10 @@ class EmbyServer {
     }
   }
 
-  static String _dayKey(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  // v2.0.129：复用 watchDayKey，保证 yyyy-MM-dd 补零格式与 WatchCalendar 的
+  // isWatchDayKey / eventsOn 完全一致（旧实现月不补零，1~9 月的事件会被当非法
+  // key 丢弃，同样表现为「某天没有观影记录」）。
+  static String _dayKey(DateTime d) => watchDayKey(d);
 
   /// GUID / Id 归一化：去掉连字符等非十六进制字符并转小写（v2.0）。
   /// Emby 同一个账号在不同接口里可能返回「带连字符」与「不带连字符」两种写法，

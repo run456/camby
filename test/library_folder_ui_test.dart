@@ -292,7 +292,10 @@ void main() {
       expect(s.contains("ValueKey('folder-grid')"), isTrue);
       expect(s.contains("ValueKey('folder-rail')"), isFalse);
       expect(s.contains('Widget _layer(int depth'), isFalse);
-      expect(s.contains('BoxFit.contain'), isTrue);
+      // v2.0.120：收藏夹封面改宽幅拼接缩略图，多张海报 cover 并排
+      expect(s.contains('_posterStrip('), isTrue);
+      expect(s.contains('BoxFit.cover'), isTrue);
+      expect(s.contains('_pokerLayer('), isFalse);
       expect(s.contains('_openFolder(f.id, f.name)'), isTrue);
       expect(s.contains('isScrollControlled: true'), isTrue);
       expect(s.contains('点开即进入'), isTrue);
@@ -300,15 +303,15 @@ void main() {
   });
 
   test('版本与文档同步到 v2.0.107', () {
-    expect(src('pubspec.yaml').contains('version: 2.0.111+311'), isTrue);
-    expect(src('README.md').contains('v2.0.111 (311)'), isTrue);
-    expect(src('CHANGELOG.md').contains('v2.0.111 (311)'), isTrue);
+    expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
+    expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
+    expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
     expect(
-      src('lib/models.dart').contains("kClientVersion = '2.0.111'"),
+      src('lib/models.dart').contains("kClientVersion = '2.0.142'"),
       isTrue,
     );
     expect(
-      src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.111 "),
+      src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.142 "),
       isTrue,
     );
     expect(src('VERIFICATION.md').contains('§113 发布 v2.0.103'), isTrue);

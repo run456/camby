@@ -91,7 +91,8 @@ void main() {
 
     test('MPV 走 Media(httpHeaders:) 且自签证书下发 tls-verify=no', () {
       final s = src('lib/player/playback.dart');
-      expect(s.contains('Media(url, httpHeaders: h)'), isTrue);
+      // v2.0.120：Media 多了 start 参数（MPV 起播定位），仍带 httpHeaders。
+      expect(s.contains('Media(url, httpHeaders: h, start: start)'), isTrue);
       // 之前的实现是 const {...} 只有 UA，等于空手要片源
       expect(s.contains("Media(url, httpHeaders: const {'User-Agent'"), isFalse);
       expect(s.contains("setProperty('tls-verify', 'no')"), isTrue);
@@ -136,7 +137,7 @@ void main() {
     });
 
     test('版本号只有一处来源：kClientVersion', () {
-      expect(src('lib/models.dart').contains("kClientVersion = '2.0.111'"),
+      expect(src('lib/models.dart').contains("kClientVersion = '2.0.142'"),
           isTrue);
       // 图片鉴权头里不该再出现硬编码版本
       expect(src('lib/ugreen_resource.dart').contains('Version="2.0.'), isFalse);
@@ -145,11 +146,11 @@ void main() {
 
   group('版本与文档', () {
     test('版本与文档同步到 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.111+311'), isTrue);
-      expect(src('README.md').contains('v2.0.111 (311)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.111 (311)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
+      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
       expect(src('VERIFICATION.md').contains('§108'), isTrue);
-      expect(src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.111'),
+      expect(src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.142'),
           isTrue);
     });
   });

@@ -141,7 +141,7 @@ void main() {
       final stats = File('lib/pages/stats_page.dart').readAsStringSync();
       expect(stats.contains('ListView.builder('), isTrue);
       expect(stats.contains('final cells = <_StatCell>['), isTrue);
-      expect(stats.contains('itemBuilder: (ctx, i) => rows[i](ctx)'), isTrue);
+      expect(stats.contains('itemBuilder: (ctx, i) => allRows[i](ctx)'), isTrue);
       expect(stats.contains('class _StatCell'), isTrue);
       expect(
         stats.contains('List<WidgetBuilder> _tabletColumns('),

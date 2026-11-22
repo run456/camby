@@ -31,7 +31,11 @@ class BootWatchPolicy {
     required PlaybackEngine engine,
     required bool alreadyFellBack,
     required double waitedSecs,
+    // v2.0.138：strm 片源不自动回退到 Exo —— strm 的第三方直链 Exo 拉不动，
+    // 回退只是让它再失败一次（且丢失已等的探测时间）。MPV 是 strm 唯一可行内核。
+    bool isStrm = false,
   }) {
+    if (isStrm) return false;
     if (engine != PlaybackEngine.mpv) return false;
     if (alreadyFellBack) return false;
     return waitedSecs >= autoFallbackSecs;
@@ -43,7 +47,10 @@ class BootWatchPolicy {
   static bool showSwitchButton({
     required PlaybackEngine engine,
     required double waitedSecs,
-  }) => engine == PlaybackEngine.mpv && waitedSecs >= showSwitchSecs;
+    // v2.0.138：strm 片源不显示「切到 Exo」——Exo 拉不动 strm 直链，
+    // 给一个必然失败的按钮只会误导用户。
+    bool isStrm = false,
+  }) => !isStrm && engine == PlaybackEngine.mpv && waitedSecs >= showSwitchSecs;
 
   /// 是否显示「可能需要服务端插件预热」
   static bool showPluginHint(double waitedSecs) => waitedSecs >= pluginHintSecs;

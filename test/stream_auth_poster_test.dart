@@ -166,26 +166,30 @@ void main() {
       );
     });
 
-    test('海报墙用大图缓存 + 时长角标 + 全月聚合', () {
+    test('海报墙用大图缓存 + 统一公共卡片 + 全月聚合', () {
       final s = src('lib/pages/watch_calendar_page.dart');
-      // v2.0.102：memWidth 会同时压 memCacheWidth 与 maxWidthDiskCache，
-      // 给 480 等于把大图二次降采样编码。改成 1200 解码 + 磁盘豁免。
-      expect(s.contains('posterUrlAtWidth(e.posterUrl, 1200)'), isTrue);
-      expect(s.contains('FilterQuality.high'), isTrue);
-      expect(s.contains('memWidth: 1200'), isTrue);
-      expect(s.contains('fullResDiskCache: true'), isTrue);
-      expect(s.contains('memWidth: 480'), isFalse);
-      // 注意子串陷阱：'memWidth: 120' 会被 'memWidth: 1200' 命中，
-      // 必须带上逗号才是「旧的 120px 降采样」这一行。
-      expect(s.contains('memWidth: 120,'), isFalse);
+      final card = src('lib/widgets/poster_wall_card.dart');
+      // v2.0.142：磁盘保留 1200 原图给分享，内存解码按列数收紧（480/600）。
+      expect(card.contains('posterUrlAtWidth(item.posterUrl, 1200)'), isTrue);
+      expect(card.contains('FilterQuality.medium'), isTrue);
+      expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);
+      expect(card.contains('static int decodeWidthForColumns(int cols)'), isTrue);
+      expect(card.contains('fullResDiskCache: true'), isTrue);
+      expect(card.contains('memWidth: 1200'), isFalse);
+      expect(card.contains('memWidth: 120,'), isFalse);
+      expect(card.contains('static const int columns = 4;'), isTrue);
+      expect(card.contains('static const int rows = 3;'), isTrue);
+      expect(card.contains('static const int maxItems = columns * rows;'), isTrue);
       expect(s.contains('aggregateMonthWatchMinutes(events, prefix)'), isTrue);
-      expect(s.contains('durationLabel'), isTrue);
-      // 角标无条件出现：0 分钟的记录显示「时长未记」，别让角标整片消失
-      expect(
-        s.contains("durationLabel.isEmpty ? '时长未记' : durationLabel"),
-        isTrue,
-      );
-      expect(s.contains('toImage(pixelRatio: 3.0)'), isTrue);
+      // v2.0.133：三处海报墙角标统一为观看次数（月报此前为时长）
+      expect(s.contains(r"badge: '${counts[e.itemId] ?? 0} 次',"), isTrue);
+      expect(card.contains("item.badge.isEmpty ? '未记录' : item.badge"), isTrue);
+      expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
+      // v2.0.133：海报墙 12 部（4×3）按观看次数降序选（不再是事件顺序前 12）
+      expect(s.contains('final counts = <String, int>{};'), isTrue);
+      expect(s.contains('counts[b]!.compareTo(counts[a]!)'), isTrue);
+      expect(s.contains('for (final id in topIds.take(PosterWallCard.maxItems))'), isTrue);
+      expect(s.contains('if (!seen.add(e.itemId)) continue;'), isFalse);
     });
 
     test('投屏两个开关有通用 HLS 风险提示，默认仍关闭', () {
@@ -199,9 +203,9 @@ void main() {
     });
 
     test('版本与验证文档同步到 v2.0.102', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.111+311'), isTrue);
-      expect(src('README.md').contains('v2.0.111 (311)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.111 (311)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
+      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
       expect(src('VERIFICATION.md').contains('§112'), isTrue);
     });
   });

@@ -13,7 +13,38 @@ String _fmtClip(double seconds) {
   return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 }
 
-/// GIF 选段面板：单滑块选起点 + 时长芯片（2/4/6/8 秒），避免双手柄难点。
+/// v2.0.115：GIF 面板次要按钮统一为主题色。
+///
+/// [FilledButton.tonal] 默认取 `colorScheme.secondary`（App 里是紫色
+/// 0xFF7B5CFF），导致"取消导出 / 复制路径"按钮在蓝色主题里格外突兀。
+/// 这里显式用主题主色 [AppColors.primary] 做低透明底 + 主色字：既是主题色，
+/// 又比实心 [FilledButton]（系统分享）轻一档，保留主次层次。深浅主题自适应。
+ButtonStyle _themedTonalButtonStyle() => FilledButton.styleFrom(
+      backgroundColor: AppColors.primary.withValues(alpha: 0.16),
+      foregroundColor: AppColors.primary,
+      disabledBackgroundColor: AppColors.primary.withValues(alpha: 0.08),
+      disabledForegroundColor: AppColors.primary.withValues(alpha: 0.4),
+    );
+
+/// 单滑块允许的最大起点。
+///
+/// v2.0.113 修复：8 秒只是**单段最长时长**，不是起点上界。此前把上界写成
+/// `maxLen`，导致长片里当前播放进度（例如 01:20）被夹回 8 秒，用户看到的
+/// GIF 总像是从片头开始。正确上界只由片长和当前时长决定。
+double gifMaxStart({
+  required double totalDuration,
+  required double clipDuration,
+}) {
+  final total = totalDuration.isFinite && totalDuration > 0 ? totalDuration : 0.0;
+  if (total <= 0) return 0.0;
+  final d = clipDuration.isFinite && clipDuration > 0 ? clipDuration : 0.0;
+  return (total - d).clamp(0.0, total).toDouble();
+}
+
+/// v2.0.117：会话内记住上次选的档位，重新打开面板时默认沿用。
+GifQuality _lastGifQuality = GifQuality.high;
+
+/// GIF 选段面板：单滑块选起点 + 时长芯片（2/4/6/8 秒）+ 导出档位，避免双手柄难点。
 /// 最长 8 秒，最短 0.5 秒。
 class GifClipSheet extends StatefulWidget {
   const GifClipSheet({
@@ -41,10 +72,14 @@ class _GifClipSheetState extends State<GifClipSheet> {
 
   late double _start;
   late double _duration;
+  late GifQuality _quality;
 
   double get _total => widget.totalDuration > 0 ? widget.totalDuration : maxLen;
   double get _end => _start + _duration;
-  double get _maxStart => (_total - _duration).clamp(0.0, maxLen).toDouble();
+  double get _maxStart => gifMaxStart(
+        totalDuration: _total,
+        clipDuration: _duration,
+      );
 
   @override
   void initState() {
@@ -67,6 +102,14 @@ class _GifClipSheetState extends State<GifClipSheet> {
       _duration = best;
     }
     _start = normalized.start.clamp(0.0, _maxStart).toDouble();
+    _quality = _lastGifQuality;
+  }
+
+  void _setQuality(GifQuality q) {
+    setState(() {
+      _quality = q;
+      _lastGifQuality = q;
+    });
   }
 
   void _setStart(double value) {
@@ -105,14 +148,45 @@ class _GifClipSheetState extends State<GifClipSheet> {
     );
   }
 
+  /// 导出档位芯片（v2.0.120 三档）：480P·192色·18帧 / 540P·256色·18帧 /
+  /// 720P·256色·20帧。标签精简为纯参数，色数在芯片组末尾单独标注。
+  Widget _qualityChip(GifQuality q) {
+    final selected = _quality == q;
+    return ChoiceChip(
+      label: Text(q.label),
+      selected: selected,
+      onSelected: (_) => _setQuality(q),
+      showCheckmark: false,
+      selectedColor: AppColors.accent.withValues(alpha: 0.22),
+      backgroundColor: AppColors.w.withValues(alpha: 0.06),
+      labelStyle: TextStyle(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w700,
+        color: selected ? Colors.white : AppColors.w.withValues(alpha: 0.66),
+      ),
+      side: BorderSide(
+        color: selected
+            ? AppColors.accent.withValues(alpha: 0.5)
+            : AppColors.w.withValues(alpha: 0.16),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppSheet(
       title: '截取 GIF',
       compact: true,
+      // v2.0.120：收窄宽度 + 限制高度占比，弹窗四周留白、不再铺满屏幕；
+      // 内容超高时在内部滚动，底部按钮始终可达。
+      maxWidth: 440,
+      maxHeightFactor: 0.82,
       children: [
+        // v2.0.119：整体收紧竖向间距，横屏矮屏尽量一屏放全，
+        // 放不下时由 AppSheet 的可滚动 Column 兜底，底部按钮不再被裁。
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 2),
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
           child: Text(
             '拖动滑块选起点，再选时长（最长 8 秒）',
             style: TextStyle(
@@ -122,7 +196,7 @@ class _GifClipSheetState extends State<GifClipSheet> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
           child: SliderTheme(
             data: SliderThemeData(
               activeTrackColor: AppColors.accent,
@@ -180,7 +254,7 @@ class _GifClipSheetState extends State<GifClipSheet> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 4),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
           child: Row(
             children: [
               Text(
@@ -208,18 +282,60 @@ class _GifClipSheetState extends State<GifClipSheet> {
             ],
           ),
         ),
+        // v2.0.120：三档画质（480P·18帧 / 540P·18帧 / 720P·20帧），
+        // 单独占一行 Wrap，避免和「画质」标签挤在一行把弹窗撑满。
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () => widget.onConfirm(GifClipRange(_start, _end)),
-              icon: const Icon(Icons.gif_box_outlined, size: 18),
-              label: const Text('开始导出'),
-            ),
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '画质',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.w.withValues(alpha: 0.72),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${_quality.width}P · ${_quality.colorLabel} · ${_quality.fps}帧',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                children: [
+                  _qualityChip(GifQuality.compact),
+                  _qualityChip(GifQuality.balanced),
+                  _qualityChip(GifQuality.high),
+                ],
+              ),
+            ],
           ),
         ),
       ],
+      // v2.0.120：主操作按钮放到不滚动的页脚。此前面包在滚动 Column 里，
+      // 横屏 840×390 下内容自然高度超过 maxHeightFactor 限高，底部按钮被挤到
+      // 滚动区外只露一条边。固定在页脚后，内容区可滚动、按钮始终完整可见可点。
+      footer: SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: () => widget.onConfirm(
+            GifClipRange(_start, _end, quality: _quality),
+          ),
+          icon: const Icon(Icons.gif_box_outlined, size: 18),
+          label: const Text('开始导出'),
+        ),
+      ),
     );
   }
 }
@@ -350,6 +466,9 @@ class GifProgressSheet extends StatelessWidget {
           child: SizedBox(
             width: double.infinity,
             child: FilledButton.tonal(
+              // v2.0.115：tonal 默认取 secondary（紫色），与全局主题蓝不一致；
+              // 显式覆盖为主题主色的低透明底 + 主色字，保留主次层次又统一配色。
+              style: _themedTonalButtonStyle(),
               onPressed: onCancel,
               child: ValueListenableBuilder<String>(
                 valueListenable: controller.stage,
@@ -448,6 +567,7 @@ class GifResultSheet extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.tonal(
+                  style: _themedTonalButtonStyle(),
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: result.path));
                     if (context.mounted) {

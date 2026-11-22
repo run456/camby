@@ -46,3 +46,34 @@ Widget equalHeightRow(
     ),
   );
 }
+
+/// v2.0.130 平板重排：比例分栏 + 各卡自然高度（不强制拉伸填满）。
+///
+/// 与 [equalHeightRow] 的区别：
+///  · 列宽按 [leftFlex]:[rightFlex] 比例（如 7:5、6:6），不再固定 1:1；
+///  · `crossAxisAlignment.start` + IntrinsicHeight 只把行高定到「较高那张卡」，
+///    较矮的卡按自身内容高度显示、顶部对齐，不再被拉伸出大片空白。
+/// IntrinsicHeight 仍给子卡一个受限的最大高度，避免卡内 Expanded 失去边界。
+/// 仅平板分支调用，手机端不受影响。
+Widget proportionalRow(
+  BuildContext context,
+  Widget? left,
+  Widget? right, {
+  int leftFlex = 1,
+  int rightFlex = 1,
+  double gap = kTabletColumnGap,
+}) {
+  return IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(flex: leftFlex, child: left ?? const SizedBox.shrink()),
+        SizedBox(width: gap),
+        Expanded(flex: rightFlex, child: right ?? const SizedBox.shrink()),
+      ],
+    ),
+  );
+}
+
+/// 平板内容区最大宽度（居中）。宽屏上卡片不再被拉到 1600+dp 那么扁。
+const double kTabletContentMaxWidth = 1240.0;

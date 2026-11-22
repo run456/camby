@@ -175,6 +175,10 @@ class PlayerPageState extends State<PlayerPage>
   double _playbackSpeed = 1.0;
   PlaybackFit _fit = PlaybackFit.fit;
 
+  // v2.0.142：长按画面临时 2.5×。非 null 表示正在临时加速，值为进入前的速度，
+  // 松手时恢复到它。与横向快进 / 纵向亮度音量手势走系统手势竞技，互不触发。
+  double? _speedBeforeLongPress;
+
   // ---- 高频刷新解耦（v1.7.38）----
   // 以前 _ticker 每 300ms 就 setState 一次，整页（含一堆 Glass 毛玻璃控件）
   // 跟着重建，拖进度、切倍速时肉眼可见掉帧。现在三个高频量各自走
@@ -518,6 +522,7 @@ class PlayerPageState extends State<PlayerPage>
         engine: p.engine,
         alreadyFellBack: _autoFellBack,
         waitedSecs: secs,
+        isStrm: widget.item.isStrm,
       )) {
         _autoFellBack = true;
         t.cancel();
@@ -1001,6 +1006,9 @@ class PlayerPageState extends State<PlayerPage>
         engine,
         urls[i],
         useGpuNextOverride: (i > 0 && _plan.useGpuNext) ? false : null,
+        // v2.0.120：首播续播点交给 MPV 在 open 阶段直接定位（Media.start）。
+        // strm 探测慢，open 后再 seek 常被丢弃；Exo 忽略此参数、仍由外层兜底。
+        startSeconds: widget.startSeconds,
       );
       if (ok) return true;
     }
@@ -1014,6 +1022,7 @@ class PlayerPageState extends State<PlayerPage>
     PlaybackEngine engine,
     String url, {
     bool? useGpuNextOverride,
+    double startSeconds = 0,
   }) async {
     // 鉴权头按目标主机过滤：只有落在服务器本机才注入（见 headersFor）
     final headers =
@@ -1047,15 +1056,30 @@ class PlayerPageState extends State<PlayerPage>
         audioCodec: widget.item.audioCodec,
         plan: _plan,
         headers: headers,
+        // v2.0.120：MPV 用 Media.start 在 open 阶段直接定位到续播点，
+        // 首帧即从该位置开始，根治 strm 探测期间 open 后 seek 被丢弃的问题。
+        startSeconds: startSeconds,
       );
       await p.setSpeed(_playbackSpeed);
-      // v2.0.93：libmpv 的 open 是异步的 —— 收下 loadfile 就返回，
-      // 真正的 HTTP 失败要过一会儿才写进 `path` 属性。绿联这种端点
-      // 「探测 206 但内核拉不动」的场景，如果不在这里等一下，就会出现
-      // 「进度条在走、画面全黑、诊断里只有一条记录」的哑火。
-      if (engine == PlaybackEngine.mpv &&
-          (widget.state.server?.isUgreen ?? false)) {
-        await Future<void>.delayed(const Duration(milliseconds: 900));
+      // v2.0.139：libmpv 的 open 是异步的 —— 收下 loadfile 就返回，真正
+      // 的 HTTP / 重定向失败要过一会儿才写进 `path` 属性（_captureMpvError
+      // 延迟 1.2s 回读）。旧版只对绿联等 900ms，且那点时间比 1.2s 还短，
+      // 于是普通 Emby 上的预告片「MPV 假成功 → 不再试 HLS 兜底 → 10 秒后
+      // 自动切 Exo → Source error → 模拟播放」。现在对所有 MPV 起播都做
+      // 一次 1.5s 的错误确认：读得到错误就抛出，让 _tryAll 继续试下一条
+      // 地址（direct / HLS）；读不到（慢速源）就放行，交给外层首帧看护。
+      if (engine == PlaybackEngine.mpv) {
+        // 轮询首帧 / 错误，哪个先到用哪个，最多 1.5s：
+        //  · 正常片源几百 ms 就出首帧 → 立即放行，不拖慢；
+        //  · 快速失败（404 / 302 跟随失败）约 1.2s 写进 lastError → 抛出，
+        //    让 _tryAll 继续试 direct / HLS 兜底；
+        //  · 慢速 strm 1.5s 内没首帧也没错误 → 放行，交给外层首帧看护。
+        for (var tick = 0; tick < 15; tick++) {
+          final err = p.lastError;
+          if (err.isNotEmpty) throw StateError('libmpv: $err');
+          if (p.firstFrameReady) break;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
         final mpvErr = p.lastError;
         // 不在这里 dispose：外层 catch 会统一收尾，重复 dispose 反而会
         // 让 media_kit 抛「already disposed」把真实错因盖掉。
@@ -1233,9 +1257,15 @@ class PlayerPageState extends State<PlayerPage>
     _player = null;
     // 「继续等待」收起过弹窗的话，切内核要重新亮出来（要有反馈）
     _bootOverlayDismissed = false;
-    final ok = await _start(target, url);
-    if (ok && pos > 1) {
-      await _player?.seek(pos);
+    // v2.0.120：把切内核前的进度直接交给 _start → MPV 走 Media.start 在
+    // open 阶段定位，首帧即从 pos 开始，不再「切完从 00:00 重播」。
+    // 旧实现是 open 完成后再裸 seek(pos)：MPV/strm 探测未完时该 seek 被丢弃。
+    final ok = await _start(target, url, startSeconds: pos);
+    if (ok) {
+      // MPV 已在 open 阶段定位；Exo 不支持 start，仍需 open 后 seek 并确认。
+      if (_engine == PlaybackEngine.exo && pos > 1) {
+        await _player?.seek(pos);
+      }
       if (!wasPlaying) await _player?.pause();
     }
     // v1.7.58：字幕挂载由 _start 统一按类型分发（ASS 走内核、文本走
@@ -1268,6 +1298,26 @@ class PlayerPageState extends State<PlayerPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+
+    // v2.0.119：切到后台真正暂停播放/声音。此前本回调只上报 Stopped，
+    // 播放器仍在后台继续播、声音不停。这里在 lifecycle 层补 pause/resume：
+    //  · 只暂停「当时正在播放」的，并用 [_pausedByLifecycle] 记住，回到前台
+    //    只恢复这一类，绝不把用户进后台前主动暂停的又给播起来；
+    //  · hidden/paused 都算切后台（覆盖 Home、分屏、锁屏）；inactive 不算
+    //    （弹系统权限框、下拉通知也会 inactive，误暂停体验差）。
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (_player != null && _isPlaying) {
+        _pausedByLifecycle = true;
+        unawaited(_player!.pause());
+      }
+    } else if (state == AppLifecycleState.resumed && _pausedByLifecycle) {
+      _pausedByLifecycle = false;
+      // pause() 是异步的，这里不依赖 isPlaying 判定，标志位即代表确需恢复；
+      // play() 幂等，即使后台已被系统媒体键恢复过也不会有问题。
+      if (mounted && _player != null) unawaited(_player!.play());
+    }
+
     if (state == AppLifecycleState.resumed && _sessionEnded) {
       _sessionEnded = false;
       if (!_demo && _recordHistory) {
@@ -1306,6 +1356,10 @@ class PlayerPageState extends State<PlayerPage>
 
   /// 后台补发过 Stopped：回到前台时重新发一次 Playing 续上会话
   bool _sessionEnded = false;
+
+  /// v2.0.119：是否因切到后台而暂停。回到前台只恢复这一类，
+  /// 不碰用户进后台前主动暂停的播放。
+  bool _pausedByLifecycle = false;
 
   /// 本次打开播放页是否已记过本机播放次数（切内核会再调 _start，靠它去重）
   bool _localCounted = false;
@@ -1639,17 +1693,23 @@ class PlayerPageState extends State<PlayerPage>
     }
     if (mounted) setState(() => _seeking = true);
     var ok = false;
+    // v2.0.120：strm / 缓冲中的 MPV 时间轴建立慢，seek 常被静默丢弃。
+    // 把确认窗口从 8×150ms(1.2s) 扩到 16×200ms(3.2s)，并多补发两次 seek。
+    // 普通片第一次就到位会立即 break，不会变慢；只有慢源才走满窗口。
+    const confirmSteps = 16;
+    const confirmGapMs = 200;
     try {
       await _player?.seek(t);
-      for (var i = 0; i < 8; i++) {
-        await Future.delayed(const Duration(milliseconds: 150));
+      for (var i = 0; i < confirmSteps; i++) {
+        await Future.delayed(const Duration(milliseconds: confirmGapMs));
         if (!mounted || seq != _seekSeq) return; // 已被更新的操作取代
         final cur = _player?.positionSeconds ?? -1;
         if ((cur - t).abs() <= 2.5) {
           ok = true;
           break;
         }
-        if (i == 3) await _player?.seek(t); // 中途补一次
+        // 缓冲/探测期间 seek 可能被丢，分三次补发（3/8/12 步）。
+        if (i == 3 || i == 8 || i == 12) await _player?.seek(t);
       }
     } catch (_) {
       ok = false;
@@ -1742,6 +1802,27 @@ class PlayerPageState extends State<PlayerPage>
     final next = v.clamp(0.25, 3.0);
     setState(() => _playbackSpeed = next);
     await _player?.setSpeed(next);
+    _resetHideTimer();
+  }
+
+  /// v2.0.142：按住画面临时切 2.5×，不改变用户选定的档位（记住原速，松手恢复）。
+  /// 直接调底层 setSpeed 而不写 _playbackSpeed 字段——字段保留用户选的档位，
+  /// 这样松手恢复后倍速胶囊显示的还是原来的值，不会被临时加速污染。
+  void _beginLongPressSpeed() {
+    if (!mounted || _speedBeforeLongPress != null) return;
+    if (_playbackSpeed == 2.5) return; // 本来就是 2.5，无需临时切换
+    _speedBeforeLongPress = _playbackSpeed;
+    unawaited(_player?.setSpeed(2.5));
+    showToast(context, '临时 2.5× · 松手恢复 $_speedLabel');
+    _resetHideTimer();
+  }
+
+  /// 松手 / 手势被取消时恢复到长按前的速度。
+  void _endLongPressSpeed() {
+    final restore = _speedBeforeLongPress;
+    if (restore == null) return;
+    _speedBeforeLongPress = null;
+    unawaited(_player?.setSpeed(restore));
     _resetHideTimer();
   }
 
@@ -2520,6 +2601,12 @@ class PlayerPageState extends State<PlayerPage>
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => _tapPos = d.globalPosition,
           onTap: _onTap,
+          // v2.0.142：按住画面临时 2.5×，松手恢复原速。
+          // 与横拖快进 / 纵拖亮度音量走系统手势竞技：静止按住 500ms 才触发，
+          // 想快进直接横滑则长按被取消，两条手势互不干扰。
+          onLongPressStart: (_) => _beginLongPressSpeed(),
+          onLongPressEnd: (_) => _endLongPressSpeed(),
+          onLongPressCancel: _endLongPressSpeed,
           onHorizontalDragStart: _onHorizontalStart,
           onHorizontalDragUpdate: _onHorizontalUpdate,
           onHorizontalDragEnd: _onHorizontalEnd,

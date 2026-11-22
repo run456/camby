@@ -329,8 +329,11 @@ void main() {
 
     test('MPV 起播后回读 path，有错就当场判失败', () {
       final s = src('lib/pages/player_page.dart');
-      expect(s.contains('PlaybackEngine.mpv &&'), isTrue);
+      // v2.0.139：对所有 MPV 起播做轮询确认（首帧或错误），不再只限绿联。
+      expect(s.contains('if (engine == PlaybackEngine.mpv) {'), isTrue);
       expect(s.contains("throw StateError('libmpv: \$mpvErr')"), isTrue);
+      expect(s.contains("throw StateError('libmpv: \$err')"), isTrue);
+      expect(s.contains('p.firstFrameReady'), isTrue);
     });
 
     test('起播记录带内核标签，一眼分清是哪条网络栈失败', () {
@@ -366,13 +369,13 @@ void main() {
 
   group('版本与文档', () {
     test('版本与文档同步到 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.111+311'), isTrue);
-      expect(src('README.md').contains('v2.0.111 (311)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.111 (311)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
+      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
       expect(src('VERIFICATION.md').contains('§108'), isTrue);
-      expect(src('lib/models.dart').contains("kClientVersion = '2.0.111'"),
+      expect(src('lib/models.dart').contains("kClientVersion = '2.0.142'"),
           isTrue);
-      expect(src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.111'),
+      expect(src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.142'),
           isTrue);
     });
   });

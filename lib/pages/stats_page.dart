@@ -6,11 +6,14 @@ import '../app_state.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../layout.dart';
-import '../widgets/cached_image.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/glass_sheet.dart';
+import '../widgets/glass_toast.dart';
+import '../widgets/liquid_press.dart';
+import '../widgets/poster_wall_card.dart';
 import '../widgets/tablet_row.dart';
 import 'watch_calendar_page.dart';
+import 'year_report_page.dart';
 
 /// 数据总结：液态玻璃风格
 /// A 本地库聚合（精确） + B Playback Reporting / 活动日志（真实行为）
@@ -27,6 +30,27 @@ class _StatsPageState extends State<StatsPage> {
   /// 底部一级 Tab 数量与顺序完全不动。
   StatsMode _mode = StatsMode.calendar;
 
+  /// v2.0.127：同步记录按钮的转圈状态。
+  bool _syncing = false;
+
+  /// 手动重拉服务器观看记录；_loadPlayback 结束会 notifyListeners 触发本页 rebuild。
+  Future<void> _syncRecords() async {
+    if (_syncing) return;
+    if (widget.state.demoMode || widget.state.server == null) {
+      showToast(context, '未连接服务器，当前为演示数据', icon: Icons.info_outline_rounded);
+      return;
+    }
+    setState(() => _syncing = true);
+    final ok = await widget.state.syncWatchData();
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    showToast(
+      context,
+      ok ? '观看记录已同步' : '同步失败，请检查服务器连接',
+      icon: ok ? Icons.cloud_done_rounded : Icons.info_outline_rounded,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -41,6 +65,91 @@ class _StatsPageState extends State<StatsPage> {
 
   void _onChange() {
     if (mounted) setState(() {});
+  }
+
+  /// v2.0.126：header（标题 + 副标题 + tab）到滚动内容的间距。
+  /// header 现在是滚动流第一个 item，此间距随页一起滚，两个 tab 留白一致。
+  static const double _kHeaderBodyGap = 14.0;
+
+  /// v2.0.124：观影日历 / 数据洞察共用的顶部 header——统一标题「数据统计」、
+  /// 同一图标与副标题、同一满宽 tab。钉在滚动区之外，切 tab 只换下方内容，
+  /// 标题与 tab 不再随页面滚动或切换而跳动。
+  Widget _statsHeader() {
+    final label = widget.state.demoMode
+        ? '演示数据 · 连接 Emby 后显示真实数据'
+        : widget.state.sourceLabel;
+    return SizedBox(
+      width: double.infinity,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.query_stats_outlined, size: 20, color: AppColors.ink),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '数据统计',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: AppColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              LiquidPress(
+                onTap: _syncing ? null : _syncRecords,
+                radius: 999,
+                scale: 0.92,
+                glow: 0.14,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: AppColors.w.withValues(alpha: 0.06),
+                    border: Border.all(color: AppColors.w.withValues(alpha: 0.12)),
+                  ),
+                  child: _syncing
+                      ? Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.muted,
+                          ),
+                        )
+                      : Tooltip(
+                          message: '同步观看记录',
+                          child: Icon(
+                            Icons.sync_rounded,
+                            size: 18,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          StatsModeSegment(
+            mode: _mode,
+            onChanged: (m) => setState(() => _mode = m),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 每日观看时长：插件逐日数据优先 → 活动日志配对时长 →
@@ -111,13 +220,15 @@ class _StatsPageState extends State<StatsPage> {
     final top = MediaQuery.of(context).padding.top;
     final hpad = wide ? 24.0 : 14.0;
 
-    // v2.0.86：日历视图独占整页，沿用同一套背景与压暗层，视觉不断层。
+    // v2.0.126：标题 + tab 作为滚动内容第一个 item，随整页一起滚动——与其他
+    // 页面手感一致（用户反馈 v2.0.125 把 header 钉顶不对）。因 header 与 body
+    // 排在同一个 ListView 流里、物理不重叠，既不会像 v2.0.124 那样被内容盖住，
+    // 也不再固定。两个 tab 仍共用同一个 [_statsHeader]，文案一致不会乱跳。
     if (_mode == StatsMode.calendar) {
       return Stack(
         children: [
           const Positioned.fill(child: _LiquidBackground()),
           Container(
-            // 深色：黑 34% 压暗斑块；浅色：白 62% 提亮，否则整页是脏灰。
             color: AppColors.isDark
                 ? Colors.black.withValues(alpha: 0.34)
                 : Colors.white.withValues(alpha: 0.62),
@@ -125,6 +236,32 @@ class _StatsPageState extends State<StatsPage> {
           WatchCalendarView(
             state: widget.state,
             onModeChanged: (m) => setState(() => _mode = m),
+            showHeader: false,
+            // v2.0.131：header 不再额外包 horizontal padding —— WatchCalendarView
+            // 的 ListView 已有左右 hpad，双层缩进会让 tab 比日历卡片窄一圈。
+            // 去掉后 tab / 筛选栏 / 日历卡片三者同宽，以日历卡片为准。
+            header: _statsHeader(),
+            embeddedTopPad: top + 10,
+          ),
+        ],
+      );
+    }
+
+    // v2.0.130：观影年报——第三 tab，统计当年 1/1-12/31，可分享。
+    // v2.0.131：背景与日历/洞察统一为同一层 _LiquidBackground + 遮罩，
+    // 年报不再自己画一套静态渐变；header 也与内容共用 ListView 的左右 hpad。
+    if (_mode == StatsMode.year) {
+      return Stack(
+        children: [
+          const Positioned.fill(child: _LiquidBackground()),
+          Container(
+            color: AppColors.isDark
+                ? Colors.black.withValues(alpha: 0.34)
+                : Colors.white.withValues(alpha: 0.62),
+          ),
+          YearReportView(
+            state: widget.state,
+            header: _statsHeader(),
           ),
         ],
       );
@@ -189,68 +326,19 @@ class _StatsPageState extends State<StatsPage> {
     // 原先 children: [...] 首帧就要把 12+ 张重型 Glass 卡片全部建好；
     // 现在每项只在进入视口时才 build，平板双栏仍由 _tabletColumns 统一排布。
     final cells = <_StatCell>[
-      _StatCell(
-        (_) => Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Row(
-            children: [
-              Text('数据总结', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  widget.state.demoMode
-                      ? '演示数据 · 连接 Emby 后显示真实统计'
-                      : widget.state.sourceLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10.5, color: AppColors.muted),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-
-      // v2.0.86：洞察页顶部保留切回日历的入口，与日历页同一个控件。
-      _StatCell(
-        (_) => Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: StatsModeSegment(
-            mode: _mode,
-            onChanged: (m) => setState(() => _mode = m),
-          ),
-        ),
-      ),
-
+      // v2.0.124：标题行与 tab 已上提到 StatsPage 的固定 [_statsHeader]，
+      // 两子页共用，这里只放滚动内容，切 tab 时 header 不再跳动。
       // ── 概览 ──
       // v2.0.104：平板下拆成「库内 4 项 / 观看 4 项」两张半幅组卡，作为等高双列
       // 的第一行，消除原先整行 1552px 宽、每格仅 58px 高的扁宽留白；手机保持
       // 原 4×2 整卡不变（手机布局零漂移）。
       _StatCell((_) => const _SectionHead('概览 · 一屏看全局')),
-      if (wide) ...[
-        _StatCell(
-          (_) => _OverviewGrid(
-            stats: stats,
-            playback: playback,
-            activity: activity,
-            half: 0,
-          ),
-          isCard: true,
-        ),
-        _StatCell(
-          (_) => _OverviewGrid(
-            stats: stats,
-            playback: playback,
-            activity: activity,
-            half: 1,
-          ),
-          isCard: true,
-        ),
-      ] else
-        _StatCell(
-          (_) =>
-              _OverviewGrid(stats: stats, playback: playback, activity: activity),
-        ),
+      // v2.0.130：平板概览改为整行一张 4×2 卡（不再拆成两张半幅卡），配合
+      // 内容限宽后每格有合理宽度；isCard:false 让它独占整行、不与别的卡并排。
+      _StatCell(
+        (_) => _OverviewGrid(stats: stats, playback: playback, activity: activity),
+        isCard: wide ? false : true,
+      ),
       _StatCell((_) => const SizedBox(height: 10), spacer: true),
 
       // 完成率 + 最近播放 10 部
@@ -294,14 +382,14 @@ class _StatsPageState extends State<StatsPage> {
       ),
       _StatCell((_) => const SizedBox(height: 10), spacer: true),
 
-      // 偏好影片：服务器 + 本机播放次数取前 10 部（仅电影）
+      // 偏好影片：全时段观看次数取前 12 部，4×3 海报墙。
+      // v2.0.137：数据源改为与年度偏好/月报海报墙同源的 watchEvents 事件流，
+      // 只是这里全时段不过滤——三处天然满足「偏好影片≥年度≥月度」。
       _StatCell(
-        (_) => _SectionCard(
-          title: '偏好影片',
-          badge: const _SourceBadge(text: '服务器+本机次数'),
-          child: _TopMovies(movies: stats.topMovies),
+        (_) => _TopMovies(
+          movies: widget.state.topMoviesFromEvents(PosterWallCard.maxItems),
         ),
-        isCard: true,
+        isCard: false,
       ),
       _StatCell((_) => const SizedBox(height: 10), spacer: true),
 
@@ -430,6 +518,21 @@ class _StatsPageState extends State<StatsPage> {
     ];
     final rows = _tabletColumns(wide, cells);
 
+    // v2.0.126：统一 header 作为滚动流第一个 item，与内容一起整体滚动，
+    // 手感与其他页面一致；两 tab 共用同一个 [_statsHeader] 文案不会乱跳。
+    final headerBuilder = <WidgetBuilder>[
+      // v2.0.131：同样去掉双层 horizontal padding —— ListView 已有左右 hpad，
+      // 三 tab 的 header 统一宽度，切换时 tab 栏不再忽宽忽窄。
+      (ctx) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _statsHeader(),
+              const SizedBox(height: _kHeaderBodyGap),
+            ],
+          ),
+    ];
+    final allRows = <WidgetBuilder>[...headerBuilder, ...rows];
+
     return Stack(
       children: [
         const Positioned.fill(child: _LiquidBackground()),
@@ -440,11 +543,17 @@ class _StatsPageState extends State<StatsPage> {
               ? Colors.black.withValues(alpha: 0.34)
               : Colors.white.withValues(alpha: 0.62),
         ),
-        ListView.builder(
-          padding: EdgeInsets.fromLTRB(hpad, top + 10, hpad, kFloatingNavInset),
-          // 平板（≥840）：卡片两两并排成双栏，避免条形图被拉到 1000+dp 宽
-          itemCount: rows.length,
-          itemBuilder: (ctx, i) => rows[i](ctx),
+        Center(
+          child: ConstrainedBox(
+            // v2.0.130：平板限宽居中，手机端 maxWidth 远大于屏宽等于不限制。
+            constraints: const BoxConstraints(maxWidth: kTabletContentMaxWidth),
+            child: ListView.builder(
+              padding:
+                  EdgeInsets.fromLTRB(hpad, top + 10, hpad, kFloatingNavInset),
+              itemCount: allRows.length,
+              itemBuilder: (ctx, i) => allRows[i](ctx),
+            ),
+          ),
         ),
       ],
     );
@@ -474,32 +583,39 @@ List<WidgetBuilder> _tabletColumns(bool wide, List<_StatCell> cells) {
   // 手机：每项（含间距）原样交给 ListView.builder，只在进入视口时构造。
   if (!wide) return [for (final c in cells) c.build];
 
-  final head = <WidgetBuilder>[];
+  // v2.0.133：改为「顺序遍历 + 就地整行」。
+  // 旧实现把所有 isCard:false（分区标题、概览）统一提到顶部 head，导致
+  // 插入新的整行项（偏好影片海报墙）时会被错误地提前到所有信息卡之前。
+  // 新规则：遇到整行项先把手上累积的信息卡两两冲刷成行，再按原始顺序
+  // 输出整行项；信息卡仍两两配对、6:6 等宽、顶部对齐、各卡自然高度。
+  final out = <WidgetBuilder>[];
   final cards = <WidgetBuilder>[];
+
+  void flushCards() {
+    for (var i = 0; i < cards.length; i += 2) {
+      final left = cards[i];
+      final right = i + 1 < cards.length ? cards[i + 1] : null;
+      out.add((context) => Padding(
+        padding: const EdgeInsets.only(bottom: kTabletColumnGap),
+        child: proportionalRow(context, left(context), right?.call(context)),
+      ));
+    }
+    cards.clear();
+  }
+
   for (final c in cells) {
-    if (c.spacer) continue; // 竖向间距由行底 padding 接管
+    if (c.spacer) continue; // 竖向间距由行底 padding / 整行 gap 接管
     if (c.isCard) {
       cards.add(c.build);
     } else {
-      // 页头（数据总结 + 来源）、分区标题 → 整行
-      head.add(c.build);
-      head.add((_) => const SizedBox(height: kTabletColumnGap));
+      // 整行项：分区标题 / 概览 / 偏好影片海报墙等宽幅内容
+      flushCards();
+      out.add(c.build);
+      out.add((_) => const SizedBox(height: kTabletColumnGap));
     }
   }
-
-  // 卡片两两打包成"行"：等宽、按行对齐、等高拉伸填满。奇数尾卡右侧留空占位。
-  final rows = <WidgetBuilder>[];
-  for (var i = 0; i < cards.length; i += 2) {
-    final left = cards[i];
-    final right = i + 1 < cards.length ? cards[i + 1] : null;
-    rows.add((context) => Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: equalHeightRow(context, left(context), right?.call(context)),
-    ));
-  }
-
-  if (head.isNotEmpty) head.add((_) => const SizedBox(height: 4));
-  return [...head, ...rows];
+  flushCards();
+  return out;
 }
 
 /// 偏好演员等卡片标题行的「?」说明按钮：点击弹出计算口径说明
@@ -807,18 +923,12 @@ class _OverviewGrid extends StatelessWidget {
     required this.stats,
     required this.playback,
     required this.activity,
-    this.half,
   });
   final LibraryStats stats;
   final PlaybackReport? playback;
   final ActivitySummary? activity;
 
-  /// null = 手机完整 4×2 整卡（零漂移）；0 = 平板半幅「库内 4 项」；
-  /// 1 = 平板半幅「观看 4 项」。半幅卡内 2×2，作为等高双列第一行。
-  final int? half;
-
   static const _cardH = 58.0;
-  static const _halfCardH = 78.0;
 
   @override
   Widget build(BuildContext context) {
@@ -857,43 +967,6 @@ class _OverviewGrid extends StatelessWidget {
         ('完成率', '${(stats.completionRate * 100).round()}%', AppColors.accent),
       ],
     ];
-
-    if (half != null) {
-      // 平板半幅：一张组卡内 2×2（4 项），卡高抬到 78 让数值居中铺开，消除
-      // 原先整行 1552px、每格仅 58px 的扁宽留白。内层指标用轻量底（bare），
-      // 避免玻璃容器嵌套玻璃容器造成双重实时滤镜。
-      final items = rows[half!];
-      return RepaintBoundary(
-        child: Glass(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        radius: 18,
-        blur: 20,
-        tint: 0.08,
-        child: Column(
-          children: [
-            for (var r = 0; r < 2; r++) ...[
-              if (r > 0) const SizedBox(height: 10),
-              SizedBox(
-                height: _halfCardH,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < 2; i++)
-                      Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(right: i == 1 ? 0 : 10),
-                          child: _metricCell(items[r * 2 + i], big: true, bare: true),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-        ),
-      );
-    }
 
     // 手机整卡：原 4×2 布局，逐像素保持原样。
     return Column(
@@ -1422,95 +1495,96 @@ class _TopPeople extends StatelessWidget {
   }
 }
 
-/// 偏好影片：服务器播放次数（userPlayCount）取前 10 部（仅电影）。
+/// 偏好影片：全时段观看次数取前 12 部，月报同款深色 4×3 海报墙。
 ///
-/// 海报 + 片名（单行省略）+ 播放次数。无海报时用渐变占位块兜底。
-class _TopMovies extends StatelessWidget {
+/// v2.0.137：数据源改为与年度偏好影片 / 月报海报墙同源的 watchEvents 事件流
+/// （全时段、不过滤类型），三处天然满足「偏好影片≥年度≥月度」。不再使用
+/// 本机次数 / 服务器 PlayCount，故移除「同步次数」按钮。
+class _TopMovies extends StatefulWidget {
   const _TopMovies({required this.movies});
+
+  /// 每项：item(MediaItem? 可为 null) / name(兜底片名) / count(观看次数)。
   final List<Map<String, dynamic>> movies;
 
   @override
+  State<_TopMovies> createState() => _TopMoviesState();
+}
+
+class _TopMoviesState extends State<_TopMovies> {
+  final GlobalKey _shareKey = GlobalKey();
+  bool _sharing = false;
+
+  Future<void> _share() async {
+    if (_sharing) return;
+    setState(() => _sharing = true);
+    await sharePosterWallImage(
+      context,
+      boundaryKey: _shareKey,
+      fileName: 'camby-偏好影片-top12.png',
+      subject: '我的偏好影片 TOP 12',
+    );
+    if (mounted) setState(() => _sharing = false);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (movies.isEmpty) {
-      return _statsEmpty(
-        context,
-        '暂无播放记录（服务器与本地播放次数都还是 0；在 App 内点开看过的影片会按次数出现在这里）',
+    if (widget.movies.isEmpty) {
+      return _SectionCard(
+        title: '偏好影片',
+        badge: const _SourceBadge(text: '全时段观看次数'),
+        child: _statsEmpty(
+          context,
+          '暂无观看记录（观看事件流还是空的；用同一账号在任意设备/官方客户端看过的影片都会按次数出现在这里）',
+        ),
       );
     }
-    return Wrap(
-      spacing: 9,
-      runSpacing: 11,
-      children: movies.map((m) {
-        final item = m['item'] as MediaItem;
-        final count = (m['count'] as int?) ?? 0;
-        final poster = item.posterUrlFor(160) ?? item.posterUrl;
-        return SizedBox(
-          width: 58,
-          child: Column(
+    final items = <PosterWallItem>[
+      for (final m in widget.movies.take(PosterWallCard.maxItems))
+        PosterWallItem(
+          name: (m['name'] as String?) ?? (m['item'] as MediaItem?)?.name ?? '库外影片',
+          posterUrl: (m['item'] as MediaItem?)?.posterUrlFor(320) ??
+              (m['item'] as MediaItem?)?.posterUrl,
+          badge: '${(m['count'] as int?) ?? 0} 次',
+        ),
+    ];
+    return Glass(
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+      radius: 18,
+      blur: 20,
+      tint: 0.08,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      width: 58,
-                      height: 84,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        gradient: AppColors.ctaGradient,
-                      ),
-                      child: poster == null
-                          ? null
-                          : CachedImage(
-                              url: poster,
-                              fit: BoxFit.cover,
-                              memWidth: 116,
-                            ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 3,
-                    bottom: 3,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(999),
-                        color: Colors.black.withOpacity(0.62),
-                      ),
-                      child: Text(
-                        '$count 次',
-                        style: const TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w600,
+              const Expanded(
+                child: Text(
+                  '偏好影片',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                 ),
+              ),
+              PosterWallShareButton(
+                label: '分享偏好',
+                busy: _sharing,
+                onTap: _share,
               ),
             ],
           ),
-        );
-      }).toList(),
+          const SizedBox(height: 10),
+          // v2.0.133：公共整行区块（大屏限宽居中 + 截图边界），与月报同款。
+          PosterWallSection(
+            boundaryKey: _shareKey,
+            title: '偏好影片 TOP 12',
+            subtitle: '全时段观看次数 · 按观看次数排序 · 前 12 部',
+            icon: Icons.star_rounded,
+            items: items,
+            emptyText: '暂无观看记录',
+          ),
+        ],
+      ),
     );
   }
 }
-
 /// 最常看作品 Top（活动日志条目级 / PlayCount）
 class _TopItems extends StatelessWidget {
   const _TopItems({required this.entries, this.hint = ''});

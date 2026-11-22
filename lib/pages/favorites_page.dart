@@ -331,8 +331,10 @@ class _FavoritesPageState extends State<FavoritesPage> {
         final cols = context.isTablet ? 3 : 2;
         const gap = 12.0;
         final cardW = (cons.maxWidth - gap * (cols - 1)) / cols;
-        // 与 [_StackTile] 的 2:3 完整海报 + 两行标题保持一致
-        final cardH = math.min(cardW * 1.5, 320.0) + 36;
+        // 与 [_StackTile] 的宽幅拼接缩略图（高 0.62w，v2.0.122 已去掉倒影）
+        // + 两行标题保持一致；末格「新建/查看全部」卡按同高对齐。
+        // 标题区留 44px：5px 间距 + 两行文字实际行高（约 38px）。
+        final cardH = cardW * 0.62 + 44;
         final shown = folders.take(_kMaxFolderTiles - 2).toList();
         final overflow = folders.length > shown.length;
         return Wrap(
@@ -354,14 +356,14 @@ class _FavoritesPageState extends State<FavoritesPage> {
                 width: cardW,
                 name: f.name,
                 count: f.itemIds.length,
-                covers: widget.state.coverCandidates(f, 4),
+                covers: widget.state.coverCandidates(f, 3),
                 onTap: () => _openFolder(f.id, f.name),
                 onLongPress: () => _manageFolder(f),
               ),
             if (overflow)
               _allFoldersCard(cardW, cardH, folders)
             else
-              _newFolderCard(cardW, cardH),
+              _newFolderCard(cardW, cardH, all.take(4).toList()),
           ],
         );
       },
@@ -390,12 +392,12 @@ class _FavoritesPageState extends State<FavoritesPage> {
     );
   }
 
-  /// 新建收藏夹虚线卡（网格末格）。
-  Widget _newFolderCard(double width, double height) {
+  /// 新建收藏夹卡（网格末格）。v2.0.122：改为与收藏夹同款的缩略图卡。
+  Widget _newFolderCard(double width, double height, List<MediaItem> covers) {
     return SizedBox(
       width: width,
       height: height,
-      child: _NewFolderTile(onTap: _createFolder),
+      child: _NewFolderTile(onTap: _createFolder, covers: covers),
     );
   }
 
@@ -416,7 +418,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              height: math.min(width * 1.5, 320.0),
+              height: width * 0.62,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(13),
                 gradient: LinearGradient(
@@ -906,7 +908,13 @@ class _FavoritesPageState extends State<FavoritesPage> {
 
 // ---------------- 组件 ----------------
 
-/// 海报堆叠卡：底层扇形错开，最上层为封面
+/// 收藏夹封面：把夹内多部影片的海报**横向拼接**成一条宽幅缩略图（v2.0.120）。
+///
+/// 用户反馈扇形扑克方案「文字与封面距离太大、效果不好」，参考图改为多张海报
+/// 并排拼成一张宽图 + 标题紧贴下方。海报来自 [covers]，由
+/// `AppState.coverCandidates` 从当前收藏夹成员动态取——收藏夹增删影片后
+/// notifyListeners → 重建 → 缩略图自动刷新，无需手动干预。
+/// v2.0.122：按用户反馈去掉底部镜像倒影，只留细描边；标题进一步贴紧封面。
 class _StackTile extends StatelessWidget {
   const _StackTile({
     super.key,
@@ -919,103 +927,134 @@ class _StackTile extends StatelessWidget {
 
   final String name;
   final int count;
-  final List<MediaItem> covers; // 0 = 最新（封面）
+  final List<MediaItem> covers; // 从最新往前，0 最先
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
-    // v2.0.103：取消扇形叠放。三张海报互相压盖 + 0.85 缩放 + cover，
-    // 让「封面显示不完整」—— 用户只能看到最上层海报被裁过的一条。
-    // 现在一张海报按 2:3 原生比例铺满卡片宽度，不旋转、不缩放、不裁切；
-    // 万一服务器给的是非标准比例，contain 也保证整张都在。
-    final MediaItem? cover = covers.isEmpty ? null : covers.first;
+    // 拼接缩略图是宽幅横条（约 1.6:1），比原 2:3 竖版矮很多，标题得以上移贴紧。
     return LiquidPress(
       onTap: onTap,
       onLongPress: onLongPress,
       radius: 14,
       scale: 0.97,
       glow: 0.18,
-      clip: false,
-      child: LayoutBuilder(
-        builder: (c, cons) {
-          final w = cons.maxWidth;
-          final posterH = math.min(w * 1.5, 320.0);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(13),
-                    child: SizedBox(
-                      width: w,
-                      height: posterH,
-                      child: cover == null
-                          ? _placeholder
-                          : CachedImage(
-                              url: cover.posterUrlFor(600),
-                              memWidth: 600,
-                              fit: BoxFit.contain,
-                              filterQuality: FilterQuality.high,
-                              errorWidget: _placeholder,
-                            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LayoutBuilder(
+            builder: (c, cons) {
+              final w = cons.maxWidth;
+              // v2.0.122：去掉镜像倒影，卡片只保留宽幅拼接主图（约 1.6:1）。
+              final imgH = w * 0.62;
+              return SizedBox(
+                width: w,
+                height: imgH,
+                child: Stack(
+                  clipBehavior: Clip.antiAlias,
+                  children: [
+                    // 主拼接图（圆角裁切）。
+                    Positioned.fill(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: _posterStrip(w, imgH),
+                      ),
                     ),
-                  ),
-                  if (count > 0)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(9),
-                          color: Colors.black.withValues(alpha: 0.42),
-                          border: Border.all(
-                            color: AppColors.w.withValues(alpha: 0.16),
-                          ),
-                        ),
-                        child: Text(
-                          '$count',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                    // 描边单独叠一层，确保压在封面上清晰可见（v2.0.122，
+                    // 替代此前的镜像倒影；不要投影/阴影）。
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppColors.w.withValues(alpha: 0.24),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 5),
-              Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.ink,
+                    if (count > 0)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(9),
+                            color: Colors.black.withValues(alpha: 0.5),
+                            border: Border.all(
+                              color: AppColors.w.withValues(alpha: 0.16),
+                            ),
+                          ),
+                          child: Text(
+                            '$count',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                '$count 部影片',
-                style: TextStyle(fontSize: 10, color: AppColors.muted),
-              ),
-            ],
-          );
-        },
+              );
+            },
+          ),
+          const SizedBox(height: 5),
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
+          ),
+          const SizedBox(height: 1),
+          Text(
+            '$count 部影片',
+            style: TextStyle(fontSize: 10, color: AppColors.muted),
+          ),
+        ],
       ),
     );
   }
 
-  // v2.0.103：扇形叠放（原 _layer）已移除 —— 它把封面互相压盖并二次裁切，
-  // 现在 [_StackTile.build] 直接铺一张完整海报。
+  /// 横向拼接：固定 3 张海报等宽并排，每张用 cover 取中段竖条，格间细分隔线。
+  /// v2.0.125：参考图一由 4 格改 3 格——4 格在手机窄卡上太挤，3 格每张更宽、
+  /// 更易辨认。无论实际几部影片都按 3 格等宽铺满，不足用占位补齐、超过取前 3。
+  Widget _posterStrip(double w, double h) {
+    final slots = List<MediaItem?>.generate(3, (i) => i < covers.length ? covers[i] : null);
+    return Row(
+      // v2.0.123：stretch 让每张封面纵向撑满整个 imgH，填充卡片内容区。
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < slots.length; i++) ...[
+          if (i > 0)
+            Container(width: 1, color: AppColors.w.withValues(alpha: 0.42)),
+          Expanded(
+            child: slots[i] == null
+                ? _placeholder
+                : CachedImage(
+                    url: slots[i]!.posterUrlFor(400),
+                    memWidth: 400,
+                    fit: BoxFit.cover,
+                    filterQuality: FilterQuality.high,
+                    errorWidget: _placeholder,
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget get _placeholder => DecoratedBox(
     decoration: const BoxDecoration(
@@ -1296,11 +1335,16 @@ class _SyncButtonsState extends State<_SyncButtons> {
   }
 }
 
-/// 新建收藏夹虚线卡
+/// 新建收藏夹卡（网格末格）。
+///
+/// v2.0.122：由虚线加号框改为与 [_StackTile] 同款的宽幅拼接缩略图卡——
+/// 用最近收藏的影片封面置灰作预览，中间浮一个「+」，圆角细描边、标题紧贴，
+/// 视觉上与相邻收藏夹完全一致，只是角标位置换成新建入口。
 class _NewFolderTile extends StatelessWidget {
-  const _NewFolderTile({required this.onTap});
+  const _NewFolderTile({required this.onTap, required this.covers});
 
   final VoidCallback onTap;
+  final List<MediaItem> covers;
 
   @override
   Widget build(BuildContext context) {
@@ -1311,75 +1355,78 @@ class _NewFolderTile extends StatelessWidget {
       glow: 0.18,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            // v1.7.67：虚线外框缩到与海报堆叠卡一致（0.85 缩放 + 贴底），
-            // 看起来和其他收藏夹一样大；内部按钮/文字还原 v1.7.63 尺寸
-            // v2.0.10：平板下封面高按原生比例（宽×1.45）收窄，虚线框同款
-            // 收窄 —— 此前固定 0.85 高，比旁边的收藏夹封面高出一大截
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: LayoutBuilder(
-                builder: (c, cons) {
-                  final tablet =
-                      MediaQuery.of(context).size.width >= kTabletBreakpoint;
-                  final w = cons.maxWidth;
-                  final h = cons.maxHeight;
-                  final cw = w * 0.85;
-                  final ch = tablet ? math.min(h * 0.85, cw * 1.45) : h * 0.85;
-                  final box = CustomPaint(
-                    painter: _DashedRRectPainter(
-                      radius: 14,
-                      color: AppColors.w.withValues(alpha: 0.26),
-                    ),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: AppColors.w.withValues(alpha: 0.06),
-                              border: Border.all(
-                                color: AppColors.w.withValues(alpha: 0.14),
+          LayoutBuilder(
+            builder: (c, cons) {
+              final w = cons.maxWidth;
+              final imgH = w * 0.62;
+              return SizedBox(
+                width: w,
+                height: imgH,
+                child: Stack(
+                  clipBehavior: Clip.antiAlias,
+                  children: [
+                    // 置灰的拼接封面预览（无封面时走同款渐变占位，不压暗）。
+                    Positioned.fill(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: covers.isEmpty
+                            ? _placeholder
+                            : ColorFiltered(
+                                colorFilter:
+                                    const ColorFilter.matrix(<double>[
+                                  0.35, 0.35, 0.35, 0, 0, //
+                                  0.35, 0.35, 0.35, 0, 0, //
+                                  0.35, 0.35, 0.35, 0, 0, //
+                                  0, 0, 0, 1, 0,
+                                ]),
+                                child: _stripFrom(covers, w, imgH),
                               ),
-                            ),
-                            child: const Icon(
-                              Icons.add_rounded,
-                              size: 21,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 9),
-                          Text(
-                            '新建收藏夹',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.muted,
-                            ),
-                          ),
-                        ],
                       ),
                     ),
-                  ); // CustomPaint
-                  if (tablet) {
-                    return SizedBox(width: cw, height: ch, child: box);
-                  }
-                  return FractionallySizedBox(
-                    widthFactor: 0.85,
-                    heightFactor: 0.85,
-                    child: box,
-                  );
-                },
-              ),
-            ),
+                    // 中间「+」新建入口。
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.w.withValues(alpha: 0.14),
+                          border: Border.all(
+                            color: AppColors.w.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          size: 22,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    // 圆角细描边，压在封面上清晰可见。
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppColors.w.withValues(alpha: 0.24),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
-          const SizedBox(height: 9),
+          const SizedBox(height: 5),
           Text(
             '新建收藏夹',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w700,
@@ -1395,39 +1442,42 @@ class _NewFolderTile extends StatelessWidget {
       ),
     );
   }
-}
 
-class _DashedRRectPainter extends CustomPainter {
-  _DashedRRectPainter({required this.radius, required this.color});
-
-  final double radius;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    final path = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)),
-      );
-    const dash = 7.0;
-    const gap = 5.0;
-    for (final metric in path.computeMetrics()) {
-      var d = 0.0;
-      while (d < metric.length) {
-        final end = math.min(d + dash, metric.length);
-        canvas.drawPath(metric.extractPath(d, end), paint);
-        d += dash + gap;
-      }
-    }
+  /// 与 [_StackTile._posterStrip] 同构的拼接，但接收外部传入的封面列表。
+  Widget _stripFrom(List<MediaItem> items, double w, double h) {
+    // v2.0.125：与 [_posterStrip] 同款固定 3 格 + 格间分隔线。
+    final slots = List<MediaItem?>.generate(3, (i) => i < items.length ? items[i] : null);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < slots.length; i++) ...[
+          if (i > 0)
+            Container(width: 1, color: AppColors.w.withValues(alpha: 0.42)),
+          Expanded(
+            child: slots[i] == null
+                ? _placeholder
+                : CachedImage(
+                    url: slots[i]!.posterUrlFor(400),
+                    memWidth: 400,
+                    fit: BoxFit.cover,
+                    filterQuality: FilterQuality.high,
+                    errorWidget: _placeholder,
+                  ),
+          ),
+        ],
+      ],
+    );
   }
 
-  @override
-  bool shouldRepaint(covariant _DashedRRectPainter old) =>
-      old.color != color || old.radius != radius;
+  Widget get _placeholder => DecoratedBox(
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF243049), Color(0xFF121826)],
+      ),
+    ),
+  );
 }
 
 /// 演员收藏卡

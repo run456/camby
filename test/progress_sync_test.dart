@@ -113,4 +113,76 @@ void main() {
     final ok = await emby.reportProgress('item1', 1);
     expect(ok, isFalse);
   });
+
+  // ── v2.0.135：setPlayCount（本机次数补写服务器）──
+  test('setPlayCount 走 UserData 端点且 body 带 PlayCount（服务端 200）', () async {
+    String? captured;
+    String? path;
+    final srv = await _startServer((req) async {
+      if (req.uri.path.contains('AuthenticateByName')) {
+        req.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'AccessToken': 'tok',
+            'User': {'Id': 'u1'},
+          }));
+        await req.response.close();
+        return;
+      }
+      if (req.uri.path.contains('UserData')) {
+        path = req.uri.path;
+        captured = await _readBody(req);
+      }
+      req.response.statusCode = 200;
+      await req.response.close();
+    });
+    final emby = _client(srv.port);
+    await emby.authenticate();
+    final ok = await emby.setPlayCount('ipzz037', 12);
+    expect(ok, isTrue);
+    expect(path, contains('/Users/u1/Items/ipzz037/UserData'));
+    expect(captured, contains('"ItemId":"ipzz037"'));
+    expect(captured, contains('"PlayCount":12'));
+    // 不应误带进度/已看字段，避免污染续播位置
+    expect(captured, isNot(contains('PlaybackPositionTicks')));
+    expect(captured, isNot(contains('"Played"')));
+    await srv.close();
+  });
+
+  test('setPlayCount 服务端 500 → 返回 false 且不抛', () async {
+    final srv = await _startServer((req) async {
+      if (req.uri.path.contains('AuthenticateByName')) {
+        req.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'AccessToken': 'tok',
+            'User': {'Id': 'u1'},
+          }));
+        await req.response.close();
+        return;
+      }
+      req.response.statusCode = 500;
+      await req.response.close();
+    });
+    final emby = _client(srv.port);
+    await emby.authenticate();
+    expect(await emby.setPlayCount('item1', 5), isFalse);
+    await srv.close();
+  });
+
+  test('setPlayCount 未登录 / 非法参数 → 直接 false 不抛', () async {
+    final emby = EmbyServer(
+      host: '127.0.0.1',
+      port: 1,
+      secure: false,
+      username: 'u',
+      password: 'p',
+      kind: ServerKind.emby,
+    );
+    expect(await emby.setPlayCount('item1', 1), isFalse); // 无 token
+    expect(await emby.setPlayCount('', 1), isFalse); // 空 id
+    expect(await emby.setPlayCount('item1', -1), isFalse); // 负数
+  });
 }

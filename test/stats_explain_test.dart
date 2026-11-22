@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:camby/app_state.dart';
 import 'package:camby/pages/stats_page.dart';
 import 'package:camby/theme.dart';
@@ -71,5 +73,26 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     }
     expect(find.text('偏好演员 · 计算说明'), findsNothing);
+  });
+
+  test('v2.0.137：偏好影片改用事件流全时段聚合，已移除同步按钮', () {
+    final src = File('lib/pages/stats_page.dart').readAsStringSync();
+    // 数据源改为事件流聚合方法
+    expect(src.contains('widget.state.topMoviesFromEvents('), isTrue);
+    expect(src.contains('全时段观看次数'), isTrue);
+    // 同步入口已移除（v2.0.135 引入、v2.0.137 移除）
+    expect(src.contains('widget.onSync'), isFalse);
+    expect(src.contains('widget.syncing ?'), isFalse);
+    expect(src.contains("'同步次数'"), isFalse);
+    expect(src.contains('Icons.cloud_upload_rounded'), isFalse);
+  });
+
+  test('v2.0.137：AppState.topMoviesFromEvents 事件流聚合与年报同源', () {
+    final src = File('lib/app_state.dart').readAsStringSync();
+    expect(src.contains('List<Map<String, dynamic>> topMoviesFromEvents('), isTrue);
+    expect(src.contains('for (final e in watchEvents)'), isTrue);
+    // 次数降序 + itemId 稳定排序
+    expect(src.contains('b.value.compareTo(a.value)'), isTrue);
+    expect(src.contains('a.key.compareTo(b.key)'), isTrue);
   });
 }

@@ -32,6 +32,28 @@ String formatWatchMinutes(double minutes, {bool estimated = false}) {
   return estimated ? '~$label' : label;
 }
 
+/// v2.0.141：判断一条观看事件是否「预告片」。
+///
+/// 预告片是点正片详情页里的「预告」卡片播放的，每看一次也会落一条
+/// WatchEvent；但它是宣传片，不该算进「偏好影片 / 年度 / 月度」的次数榜。
+/// WatchEvent 本身没有 isTrailer 字段（历史数据也没有），所以按可拿到的
+/// 线索判定：条目名 / 反查名 / 海报占位名里出现「预告片」「trailer」即可。
+/// 传入 [name]、[itemName]、[activityName] 三路名字，任一命中即视为预告片。
+/// 大小写不敏感，兼容英文 trailer 与中文「预告片」。
+bool isTrailerEvent(
+  WatchEvent e, {
+  String? itemName,
+  String? activityName,
+}) {
+  bool looks(String? s) {
+    if (s == null || s.isEmpty) return false;
+    final l = s.toLowerCase();
+    return l.contains('预告片') || l.contains('trailer');
+  }
+
+  return looks(e.name) || looks(itemName) || looks(activityName);
+}
+
 /// 按月按片聚合观看时长（v2.0.101，海报墙角标用）。
 ///
 /// 必须在**完整月事件**上算：海报墙只取前 6 张，但同一部片这个月可能看了
@@ -47,6 +69,62 @@ aggregateMonthWatchMinutes(List<WatchEvent> events, String monthPrefix) {
     estimated[e.itemId] = (estimated[e.itemId] ?? false) || e.isEstimated;
   }
   return (minutes: minutes, estimated: estimated);
+}
+
+/// 单日明细里「同一部片合并后」的一条展示项（v2.0.121）。
+///
+/// [event] 是合并后的代表事件（时长已累加、进度取最大）；
+/// [times] 是当天这部片被合并了多少条原始事件，用于显示「看了 N 次」。
+typedef DayEventGroup = ({WatchEvent event, int times});
+
+/// 把同一天的观看事件按影片 itemId 合并，供「单日明细」展示。
+///
+/// 活动日志对同一部片的每次播放都留一条，一天看多次就刷出多行。这里只在
+/// 展示层聚合，产出 [DayEventGroup]：
+///  - minutes：当天所有同片事件的时长累加；
+///  - progress：取当天最大进度（最贴近「现在看到哪」）；
+///  - startAt：取最近一次起播时刻，用于列表倒序；
+///  - 其余字段（片名 / 海报 / 来源 / 服务器 / 库）取最近一条的值。
+///  - times：合并了多少条。
+///
+/// 刻意不改动底层事件，也不参与持久化；月历、海报墙、月度统计仍用逐条事件，
+/// 口径不变。同名不同 id（如不同版本的同一片名）不合并，避免误吞。
+List<DayEventGroup> mergeDayEventsByItem(Iterable<WatchEvent> events) {
+  final groups = <String, DayEventGroup>{};
+  for (final e in events) {
+    final prev = groups[e.itemId];
+    if (prev == null) {
+      groups[e.itemId] = (event: e, times: 1);
+      continue;
+    }
+    final cur = prev.event;
+    final curTs = cur.startAt?.millisecondsSinceEpoch ?? 0;
+    final newTs = e.startAt?.millisecondsSinceEpoch ?? 0;
+    final newer = newTs >= curTs;
+    groups[e.itemId] = (
+      event: WatchEvent(
+        itemId: cur.itemId,
+        name: newer && e.name.isNotEmpty ? e.name : cur.name,
+        date: cur.date,
+        minutes: cur.minutes + e.minutes,
+        startAt: newer ? e.startAt : cur.startAt,
+        progress: e.progress > cur.progress ? e.progress : cur.progress,
+        source: newer ? e.source : cur.source,
+        isEpisode: cur.isEpisode || e.isEpisode,
+        posterUrl: (newer ? e.posterUrl : cur.posterUrl) ?? cur.posterUrl ?? e.posterUrl,
+        serverId: (newer ? e.serverId : cur.serverId) ?? cur.serverId ?? e.serverId,
+        libraryId: (newer ? e.libraryId : cur.libraryId) ?? cur.libraryId ?? e.libraryId,
+      ),
+      times: prev.times + 1,
+    );
+  }
+  final out = groups.values.toList()
+    ..sort(
+      (a, b) => (b.event.startAt?.millisecondsSinceEpoch ?? 0).compareTo(
+        a.event.startAt?.millisecondsSinceEpoch ?? 0,
+      ),
+    );
+  return out;
 }
 
 /// 一次观看 = 一条事件。
@@ -219,6 +297,73 @@ double resolveWatchMinutes({
   if (m < 0) m = 0;
   if (runtimeMinutes > 0 && m > runtimeMinutes) m = runtimeMinutes.toDouble();
   return m;
+}
+
+/// 一次「播放会话」的配对结果：[start] 起播时刻，[minutes] 本次观看分钟数
+/// （秒级精度，可能是零点几分钟）。
+typedef PlaybackSession = ({DateTime start, double minutes});
+
+class _PlaybackTick {
+  const _PlaybackTick(this.at, this.isStart);
+  final DateTime at;
+  final bool isStart;
+}
+
+/// 把同一部片的 PlaybackStart / PlaybackStop 时刻配成一次次观看。
+///
+/// v2.0.121 修复「每次只看几十秒，日历却显示 263 分钟」：
+/// 旧实现把 starts、stops 各自排序后**按索引**配（start[i]↔stop[i]），
+/// 一旦某次 Stop 丢失、上报乱序或 Start/Stop 数量不等，就会把很早的 Start
+/// 配给很晚的 Stop，算出几百分钟的假时长。
+///
+/// 新算法按**时间线**顺序扫描：
+///  - Start 开一个会话；若已有未闭合会话（上次 Stop 丢了 / 重复 Start），
+///    先把旧会话按「无 Stop」记 0 分钟，再用新 Start 重开——绝不会把旧
+///    Start 和后来的 Stop 错配到一起；
+///  - Stop 闭合当前会话，时长 = (stop − start) 的**秒数** / 60。秒级精度
+///    让「几十秒」累计成零点几分钟，不再被 `inMinutes` 截成 0 而显示
+///    「时长未知」；
+///  - 落单的 Stop（前面没有 Start）忽略；
+///  - 单次会话超过 [maxMinutes]（默认 6 小时）视为异常脏数据，记 0 分钟，
+///    杜绝再出现「263 分钟」这种离谱值。
+List<PlaybackSession> pairPlaybackSessions(
+  Iterable<DateTime> starts,
+  Iterable<DateTime> stops, {
+  double maxMinutes = 6 * 60,
+}) {
+  final timeline = <_PlaybackTick>[
+    for (final t in starts) _PlaybackTick(t, true),
+    for (final t in stops) _PlaybackTick(t, false),
+  ]..sort((a, b) {
+      final c = a.at.compareTo(b.at);
+      if (c != 0) return c;
+      // 同一时刻先处理 Start 再处理 Stop，让零时长会话也能被正确闭合。
+      return a.isStart == b.isStart ? 0 : (a.isStart ? -1 : 1);
+    });
+
+  final out = <PlaybackSession>[];
+  DateTime? open;
+  for (final tick in timeline) {
+    if (tick.isStart) {
+      if (open != null) {
+        // 上一个 Start 没等到 Stop：记 0 分钟，避免错配给后面的 Stop。
+        out.add((start: open, minutes: 0));
+      }
+      open = tick.at;
+    } else {
+      if (open == null) continue; // 落单 Stop
+      final secs = tick.at.difference(open).inSeconds;
+      final mins = secs > 0 ? secs / 60.0 : 0.0;
+      out.add((
+        start: open,
+        minutes: (mins > 0 && mins <= maxMinutes) ? mins : 0,
+      ));
+      open = null;
+    }
+  }
+  // 只有 Start 没有 Stop：仍留一条 0 分钟事件，日历上「那天看了什么」不空白。
+  if (open != null) out.add((start: open, minutes: 0));
+  return out;
 }
 
 /// 由结束位置与片长推算观看进度（0..1）。
@@ -415,6 +560,45 @@ class MonthSummary {
   bool get isEmpty => activeDays == 0;
 }
 
+/// 年度观影汇总（v2.0.130）。口径与 [MonthSummary] 一致，只是聚合窗口
+/// 从单月扩到整年：取数/去重规则不变，作品数按全年 itemId 去重。
+class YearSummary {
+  const YearSummary({
+    required this.year,
+    required this.minutes,
+    required this.activeDays,
+    required this.movies,
+    required this.episodes,
+    required this.titles,
+    required this.bestStreak,
+    required this.monthlyMinutes,
+    required this.monthlyTitles,
+    required this.topMonth,
+  });
+
+  final int year;
+  final double minutes;
+  final int activeDays;
+  final int movies;
+  final int episodes;
+
+  /// 全年去重后的作品数。
+  final int titles;
+  final int bestStreak;
+
+  /// 12 个月各自的观看分钟数（下标 0=1 月）。
+  final List<double> monthlyMinutes;
+
+  /// 12 个月各自的去重作品数（下标 0=1 月）。
+  final List<int> monthlyTitles;
+
+  /// 观看时长最多的月份（1..12），无数据时为 null。
+  final int? topMonth;
+
+  double get hours => minutes / 60;
+  bool get isEmpty => activeDays == 0;
+}
+
 /// 月历索引：按日分组，供日历格子、单日明细、月度概览共用一份计算结果。
 class WatchCalendar {
   WatchCalendar(Iterable<WatchEvent> events) {
@@ -440,6 +624,15 @@ class WatchCalendar {
       .fold<double>(0, (a, e) => a + e.minutes);
 
   int countOn(DateTime day) => (_byDay[watchDayKey(day)] ?? const []).length;
+
+  /// v2.0.121：把某一天的事件按影片（itemId）合并成一条，供「单日明细」展示。
+  ///
+  /// 活动日志里同一部片每次播放都留一条事件，一天看 8 次就刷出 8 行，
+  /// 用户截图里 IPZZ-037 重复十几次。这里只在**展示层**合并：时长累加、
+  /// 进度取当天最大、起播取最近一次用于排序、次数写进 [DayEventGroup.times]。
+  /// 底层逐条事件不动，月历/海报墙/统计口径全部保持原样。
+  List<DayEventGroup> mergedEventsOn(DateTime day) =>
+      mergeDayEventsByItem(eventsOn(day));
 
   bool get isEmpty => _byDay.isEmpty;
 
@@ -524,6 +717,86 @@ class WatchCalendar {
       badge: badge,
       topDayMinutes: topMinutes,
       topDay: topDay,
+    );
+  }
+
+  /// v2.0.130：年度汇总，口径与 [month] 完全一致，窗口扩到整年。
+  ///
+  /// 复用逐月 [month] 结果再合并，保证「同一部片不同月重复观看」在全年
+  /// [titles] 里按 itemId 去重一次，而时长/次数按月累加——与月报口径同源。
+  YearSummary year(int year) {
+    final prefix = year.toString().padLeft(4, '0');
+    var minutes = 0.0;
+    var movies = 0;
+    var episodes = 0;
+    final allTitles = <String>{};
+    final activeDays = <int>{};
+    final monthlyMinutes = List<double>.filled(12, 0);
+    final monthlyTitles = List<int>.filled(12, 0);
+
+    // 全年逐条事件：按 itemId 全局去重算 titles，按 (月-日) 算活跃天与连续。
+    final evs = <WatchEvent>[];
+    _byDay.forEach((k, v) {
+      if (k.startsWith('$prefix-')) evs.addAll(v);
+    });
+    for (final e in evs) {
+      minutes += e.minutes;
+      allTitles.add(e.itemId);
+      if (e.isEpisode) {
+        episodes++;
+      } else {
+        movies++;
+      }
+      final mm = int.tryParse(e.date.substring(5, 7)) ?? 0;
+      final dd = int.tryParse(e.date.substring(8)) ?? 0;
+      if (mm >= 1 && mm <= 12) {
+        monthlyMinutes[mm - 1] += e.minutes;
+      }
+      // 活跃天用「月*100+日」做 key，跨月不互相吞掉。
+      activeDays.add(mm * 100 + dd);
+    }
+    // 每月去重作品数：复用 month()。
+    for (var m = 1; m <= 12; m++) {
+      monthlyTitles[m - 1] = month(year, m).titles;
+    }
+
+    // 全年最长连续：按真实日期推进，跨月也连续。
+    final activeDateKeys = <String>{
+      for (final e in evs) e.date,
+    };
+    var best = 0;
+    var streak = 0;
+    final cursor = DateTime(year, 1, 1);
+    final end = DateTime(year + 1, 1, 1);
+    for (var d = cursor; d.isBefore(end); d = d.add(const Duration(days: 1))) {
+      if (activeDateKeys.contains(watchDayKey(d))) {
+        streak++;
+        if (streak > best) best = streak;
+      } else {
+        streak = 0;
+      }
+    }
+
+    int? topMonth;
+    var topMin = 0.0;
+    for (var m = 0; m < 12; m++) {
+      if (monthlyMinutes[m] > topMin) {
+        topMin = monthlyMinutes[m];
+        topMonth = m + 1;
+      }
+    }
+
+    return YearSummary(
+      year: year,
+      minutes: minutes,
+      activeDays: activeDays.length,
+      movies: movies,
+      episodes: episodes,
+      titles: allTitles.length,
+      bestStreak: best,
+      monthlyMinutes: monthlyMinutes,
+      monthlyTitles: monthlyTitles,
+      topMonth: topMonth,
     );
   }
 }

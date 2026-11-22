@@ -18,6 +18,7 @@ MediaItem mk({
   VideoRange range = VideoRange.sdr,
   String audioCodec = 'AAC',
   int audioChannels = 2,
+  String filePath = '',
 }) => MediaItem(
   id: 'm1',
   name: '测试片',
@@ -27,6 +28,7 @@ MediaItem mk({
   videoRange: range,
   audioCodec: audioCodec,
   audioChannels: audioChannels,
+  filePath: filePath,
 );
 
 void main() {
@@ -130,6 +132,19 @@ void main() {
       expect(p.useGpuNext, isFalse);
       expect(p.toneMapToSdr, isFalse);
       expect(p.playMethod, 'DirectPlay');
+    });
+
+    test('v2.0.138：strm 片源（含预告片）即使 SDR/AAC 也强制 MPV', () {
+      // 根因：strm 指向第三方 302 直链，Exo 拉 Static=true 报 Source error；
+      // MPV 的 ffmpeg 能跟随 302 / 带 UA。预览片也是独立 strm item，同此路径。
+      for (final path in ['/trailer/foo.strm', '/movie/BAR.STRM']) {
+        final p = resolvePlaybackPlan(
+          item: mk(filePath: path),
+          preferMpv: false,
+        );
+        expect(p.forceMpv, isTrue, reason: path);
+        expect(p.audioDelivery, AudioDelivery.direct, reason: 'strm 不改音频投递');
+      }
     });
 
     test('HDR10 + TrueHD：强制 MPV、色调映射、音频单独转码', () {

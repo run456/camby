@@ -171,6 +171,27 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  /// v2.0.141：用于「偏好影片 / 年度偏好 / 月度观影」三处次数榜的观看事件。
+  ///
+  /// 在 [watchEvents] 基础上排除预告片 —— 预告片是详情页里点「预告」卡片播放的
+  /// 宣传片，每看一次也会落一条 WatchEvent，但不该算进观影次数榜。日历/概览
+  /// 仍用全量 [watchEvents]（确实看过，只是不算偏好排名），两处口径刻意不同。
+  ///
+  /// 识别按名字线索（条目名 / 活动反查名 / 事件名任一含「预告片」或 `trailer`），
+  /// 老数据没有 isTrailer 字段也能过滤；[isTrailerEvent] 是纯函数，可直接单测。
+  List<WatchEvent> get countableWatchEvents {
+    final byId = {for (final e in _items) e.id: e};
+    return <WatchEvent>[
+      for (final e in watchEvents)
+        if (!isTrailerEvent(
+              e,
+              itemName: byId[e.itemId]?.name,
+              activityName: _activityNames[e.itemId],
+            ))
+          e,
+    ];
+  }
+
   Iterable<HistorySeed> _historySeeds() sync* {
     for (final e in _playedHistory) {
       final t = e.lastPlayedAt;
@@ -362,6 +383,77 @@ class AppState extends ChangeNotifier {
     }
     _playbackLoading = false;
     notifyListeners();
+  }
+
+  /// v2.0.127：手动同步观看记录（统计页「同步记录」按钮调用）。
+  ///
+  /// 后台拉取活动日志/播放报告/最近播放/已看历史只在连接服务器时做一次
+  /// （见 connect 里的 `_loadPlayback()`），新看的影片不会再自动刷新——统计页
+  /// 月报/观影日历因此停在旧数据。此方法来显式重拉：内部复用 [_loadPlayback]，
+  /// 它结束会 `notifyListeners()`，统计页作为 listener 自动 rebuild 出新数据。
+  ///
+  /// 返回是否连着服务器（未连接/演示模式时 UI 给出提示，不发请求）。
+  Future<bool> syncWatchData() async {
+    if (_server == null || _demoMode) return false;
+    await _loadPlayback();
+    return true;
+  }
+
+  /// v2.0.135：把本机播放次数补写到服务器（手动触发，只增不减）。
+  /// v2.0.137：偏好影片已改用 [topMoviesFromEvents] 事件流聚合，本方法不再是
+  /// 榜单一致性的依赖，UI 入口已移除；方法本身保留供 API / 测试使用，无害。
+  ///
+  /// 背景：偏好影片自 v2.0.134 起只认服务器 `userPlayCount`，但本机
+  /// `_playCount` 只在单台设备落盘、不跨端共享，同账号的手机/平板榜单
+  /// 因此对不上。用户选择把本机次数补写服务器，让两端读到同一份数据。
+  ///
+  /// 安全性：对每个条目取 `max(服务器 userPlayCount, 本机次数)`，只有
+  /// **本机 > 服务器** 时才写（写本机值），绝不会把服务器已有的更高次数
+  /// 写低。已从库中移除的条目（本机还留着次数）跳过。全部走 Emby 的
+  /// UserData 直写端点，一次一条；写完 `refresh()` 重拉全库，让偏好影片
+  /// 榜单按新次数重排（作为 listener 的本页自动 rebuild）。
+  ///
+  /// 返回 `(written, candidates)`：written 为成功写入条数，-1 表示未连接
+  /// 服务器/演示模式；candidates 为检测到「本机>服务器」的条目数。
+  Future<({int written, int candidates})>
+  syncLocalPlayCountsToServer() async {
+    final s = _server;
+    if (s == null || _demoMode || _playCount.isEmpty) {
+      return (written: -1, candidates: 0);
+    }
+    final pending = resolveSyncCandidates(_playCount, _items);
+    if (pending.isEmpty) return (written: 0, candidates: 0);
+
+    var written = 0;
+    for (final e in pending) {
+      // 写本机值即 max（因为已确认本机 > 服务器）；失败静默，继续下一条。
+      if (await s.setPlayCount(e.key, e.value)) written++;
+    }
+    if (written > 0) await refresh();
+    return (written: written, candidates: pending.length);
+  }
+
+  /// v2.0.135：待补写候选筛选（纯函数，供同步流程与守卫测试复用）。
+  ///
+  /// 返回「本机次数 > 服务器 userPlayCount」的 `(id, 本机次数)` 条目：
+  /// - 本机 <= 0 跳过；
+  /// - 库中已不存在的 id 跳过；
+  /// - 本机 <= 服务器跳过（服务器已有更高/相等次数，绝不写低）。
+  @visibleForTesting
+  static List<MapEntry<String, int>> resolveSyncCandidates(
+    Map<String, int> localPlayCounts,
+    List<MediaItem> items,
+  ) {
+    final byId = <String, MediaItem>{for (final e in items) e.id: e};
+    final pending = <MapEntry<String, int>>[];
+    for (final e in localPlayCounts.entries) {
+      final local = e.value;
+      if (local <= 0) continue;
+      final item = byId[e.key];
+      if (item == null) continue;
+      if (local > item.userPlayCount) pending.add(e);
+    }
+    return pending;
   }
 
   /// 首页按库分组的预览（每库只取一页，带缓存）
@@ -798,8 +890,46 @@ class AppState extends ChangeNotifier {
   LibraryStats get stats =>
       _statsCache ??= LibraryStats.compute(_items, _playCount);
 
-  /// 本机播放次数：每次在 App 内起播记一次，落盘持久化。
-  /// 与服务器 `userPlayCount` 取较大值用于「偏好影片」统计（见 models.dart）。
+  /// v2.0.137：偏好影片「全时段观看次数」榜单——与年度偏好影片 / 月报海报墙
+  /// 同源，都基于 [watchEvents]（跨端同一份服务器活动日志），只是这里是全时段、不按
+  /// 年份/月份过滤。这样三处是同一份数据的三个时间窗口，天然满足
+  /// 「偏好影片 ≥ 年度偏好 ≥ 月度观影」，也修复了旧口径 max(服务器,本机) 导致的
+  /// 「全时段反而比月度少」悖论。
+  ///
+  /// 不过滤剧集（与年报/月报一致）；库里没有的 itemId 用活动日志片名兜底，
+  /// 海报缺失时 UI 显示占位色块。次数降序，相同次数按 itemId 字典序稳定排序。
+  /// 返回结构与 [LibraryStats.topMovies] 兼容：`item` / `name` / `count`。
+  List<Map<String, dynamic>> topMoviesFromEvents([int maxItems = 12]) {
+    final counts = <String, int>{};
+    // v2.0.141：用排除预告片后的事件流（三处海报榜口径一致）。
+    for (final e in countableWatchEvents) {
+      counts[e.itemId] = (counts[e.itemId] ?? 0) + 1;
+    }
+    final byId = {for (final e in scopedItems) e.id: e};
+    final names = <String, String>{
+      for (final e in scopedItems) e.id: e.name,
+      ...activityItemNames,
+    };
+    final ranked = counts.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        if (byCount != 0) return byCount;
+        return a.key.compareTo(b.key);
+      });
+    final result = <Map<String, dynamic>>[];
+    for (final e in ranked.take(maxItems)) {
+      result.add({
+        'item': byId[e.key], // 可能为 null（库外影片）
+        'name': names[e.key] ?? '库外影片',
+        'count': e.value,
+      });
+    }
+    return result;
+  }
+
+  /// 本机播放次数：每次在 App 内起播记一次，落盘持久化（保留供本机查询用）。
+  /// v2.0.137 起「偏好影片」改用 [watchEvents] 全时段聚合，不再使用本机次数；
+  /// 本机次数跨设备不共享，是历史上手机/平板榜单对不上的根因。
   final Map<String, int> _playCount = {};
 
   /// 某条目本机累计播放次数（只读查询用）。
@@ -1566,6 +1696,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 上传的核心实现：按覆盖/合并策略把本机收藏夹写入服务端播放列表。
+  /// v2.0.128：覆盖模式改为「删旧夹 + 按本机片单重建」，彻底根治重复累积。
   Future<List<FavoriteFolder>> _pushLocalFolders(
     String sid,
     List<ServerPlaylist> remote,
@@ -1607,17 +1738,40 @@ class AppState extends ChangeNotifier {
       }
       matched.add(pid);
 
+      // v2.0.128 —— 覆盖模式：删除旧播放列表 + 用本机片单「一次性重建」。
+      //
+      // 旧实现走增量 add/remove：toAdd 依赖 listPlaylists 读回的 existing.itemIds。
+      // 本机实测（绿联/Emby）PlaylistItems 字段常读不到 → serverSet 为空 →
+      // toAdd 退化成「本机全部影片」，而加片接口是纯追加语义 →
+      // 每上传一次就把本机片单整个追加一遍，服务器重复影片越积越多；
+      // 已有的重复副本又因其 id 在 localSet 内，toRemove 永远不会删它们。
+      //
+      // 重建不依赖条目读取、幂等、彻底去重（新列表片单就是 createPlaylist 的
+      // Ids，一次写入，无重复），且顺带完成改名。失败仍标记 pendingSync，
+      // 本机数据不动，下次可重试。playlistId 变化回写本地 folder。
+      if (overwrite) {
+        if (!await s.deletePlaylist(pid)) {
+          diag.add('「${f.name}」覆盖时删除旧播放列表失败：${s.lastPlaylistError}');
+          return f.copyWith(pendingSync: true);
+        }
+        final newPid = await s.createPlaylist(f.name, f.itemIds);
+        if (newPid == null) {
+          diag.add('「${f.name}」覆盖重建失败：${s.lastPlaylistError}');
+          return f.copyWith(pendingSync: true);
+        }
+        matched.add(newPid);
+        return f.copyWith(playlistId: newPid, pendingSync: false);
+      }
+
+      // 合并模式：保留两端各自的影片，仍走增量 add/remove（不删服务端影片）。
       final oldIds = existing?.itemIds ?? const <String>[];
       final serverSet = Set<String>.from(oldIds);
       final localSet = Set<String>.from(f.itemIds);
-      // 覆盖：服务端片单以本机为准；合并：保留两端各自的影片
       final toAdd = f.itemIds.where((e) => !serverSet.contains(e)).toList();
-      final toRemove = overwrite
-          ? oldIds.where((e) => !localSet.contains(e)).toList()
-          : <String>[];
-      final finalIds = overwrite
-          ? f.itemIds
-          : [...f.itemIds, ...oldIds.where((e) => !localSet.contains(e))];
+      final finalIds = [
+        ...f.itemIds,
+        ...oldIds.where((e) => !localSet.contains(e)),
+      ];
 
       var ok = true;
       if (existing != null && existing.name != f.name) {
@@ -1630,7 +1784,7 @@ class AppState extends ChangeNotifier {
           ok = false;
           diag.add('「${f.name}」改名失败：${s.lastPlaylistError}');
         } else if (newPid != pid) {
-          // 重建式改名已按 finalIds 建好新列表，跳过本轮加/移片
+          // 重建式改名已按 finalIds 建好新列表，跳过本轮加片
           matched.add(newPid);
           return f.copyWith(
             playlistId: newPid,
@@ -1642,10 +1796,6 @@ class AppState extends ChangeNotifier {
       if (toAdd.isNotEmpty && !await s.addToPlaylist(pid, toAdd)) {
         ok = false;
         diag.add('「${f.name}」加片失败：${s.lastPlaylistError}');
-      }
-      if (toRemove.isNotEmpty && !await s.removeFromPlaylist(pid, toRemove)) {
-        ok = false;
-        diag.add('「${f.name}」移片失败：${s.lastPlaylistError}');
       }
       return f.copyWith(itemIds: finalIds, pendingSync: !ok);
     }
