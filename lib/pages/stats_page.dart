@@ -1551,8 +1551,6 @@ class _TopMoviesState extends State<_TopMovies> {
             (m['count'] as int?) ?? 0,
             (m['minutes'] as num?)?.toDouble() ?? 0,
           ),
-          // v2.0.148：拼贴版主块按观看时长取最大值。
-          minutes: (m['minutes'] as num?)?.toDouble() ?? 0,
         ),
     ];
     return Glass(

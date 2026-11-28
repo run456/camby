@@ -50,7 +50,7 @@ Future<void> main() async {
   // 触感开关要在首个可交互帧之前读好，否则第一次点按会用错档位。
   // load() 内部自带兜底，插件未注册也不会阻断启动。
   await AppHaptics.load();
-  // v2.0.148：海报墙样式（规整网格 / 拼贴）三处共用开关，启动读一次。
+  // v2.0.148：海报墙样式（4 列 / 3 列网格）三处共用开关，启动读一次。
   await PosterWallStyleStore.load();
   _guard('Inspire.warmUp', Inspire.warmUp);
   _guard('imageCache', () {

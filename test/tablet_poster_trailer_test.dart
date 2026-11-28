@@ -26,10 +26,11 @@ void main() {
       final card = src('lib/widgets/poster_wall_card.dart');
       expect(card.contains('kPosterWallTabletBreakpoint = 840.0'), isTrue);
       expect(card.contains('kPosterWallWideMaxWidth = 1160.0'), isTrue);
-      // 卡片 build 用动态列数，不再写死 columns
-      expect(card.contains('columnsForWidth(MediaQuery.sizeOf(context).width)'),
+      // 卡片 build 用动态列数，不再写死 columns。
+      // v2.0.150：grid 走手机 4 / 平板 6；wide 固定 3（一行 3 个）。
+      expect(card.contains('columnsFor(MediaQuery.sizeOf(context).width, style)'),
           isTrue);
-      expect(card.contains('final cols = columnsForWidth('), isTrue);
+      expect(card.contains('final cols = columnsFor('), isTrue);
       expect(card.contains('for (var c = 0; c < cols; c++)'), isTrue);
     });
   });
@@ -93,6 +94,6 @@ void main() {
   });
 
   test('版本号', () {
-    expect(kClientVersion, '2.0.149');
+    expect(kClientVersion, '2.0.150');
   });
 }

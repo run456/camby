@@ -4961,3 +4961,19 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 期间 `stats_duration_poster_test.dart` 的 v2.0.144 角标守卫因重构删掉注释标记而失败，已把标记补回 `_caption` 文档注释；`online_subtitle_test.dart` GBK 初始化竞态仍为历史偶发（单文件单跑 18/18 通过，最终全量重跑通过）。
 - Release arm64 构建成功；aapt 校验 `versionCode=349 / versionName=2.0.149`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
 - APK 产物：`/workspace/release/camby-2.0.149-release-arm64.apk`（66 MB，sha256 `73998b4d95585e1ded7e5f776d7d62612ddd43ace93333e685f52b36b9fd632b`）。
+
+## §160 v2.0.150（样式切换简化为 3×4 网格 · 封面完整不裁切）
+
+**用户反馈**：拼贴版效果仍不理想，不再继续复杂化；要求样式切换改成「3×4 排序，一行显示 3 个」。
+
+**修复**：
+- 废弃 v2.0.148/149 的拼贴实现：删除 `_mosaicWall` / `_withGaps` / `_restCell` / `_leadTile`、`mosaicLeadIndex` / `mosaicOrdered` / `mosaicVisiblePosters`、模糊底衬与 `BoxFit.contain` 主块，`PosterWallItem` 删除拼贴专用的 `minutes` 字段。
+- 样式枚举由 `{grid, mosaic}` 改为 `{grid, wide}`；`grid` 保持手机 4×3 / 平板 6×2，`wide` 固定 3 列 × 4 行（一行 3 个）。共用 `tileAspectRatio = 0.68`，3 列格子更宽，竖版海报完整显示，不再出现裁切。
+- 三处海报墙仍共用 `PosterWallStyleStore` 与 `PosterWallStyleSwitch`，一处切换三处同步、持久化到 `set_poster_wall_style`；旧值 `mosaic` 兼容映射为 `wide`。分享图跟随当前样式，统计口径（次数/时长角标、排除预告片、番号兜底补封面）不变。
+
+**验证**：
+- `flutter analyze`：**0 error**（264 条存量 info 级提示不变，改动文件无新增 error/warning）。
+- `test/poster_mosaic_test.dart` 重写为 13 用例：4 列/3 列、`wide` 固定 3 列、总数 12、持久化与旧值兼容、两种样式渲染、无裁切比例守卫、拼贴实现已移除、三处仍带样式开关且 `PosterWallItem` 不再传 `minutes`。
+- 全量 `flutter test --concurrency=1`：**1042/1042 通过**（较 v2.0.149 的 1046 少 4 个，因拼贴版 17 用例改为网格切换 13 用例）。三处页面 UI 改动不在 golden 覆盖范围内，无需重录。
+- Release arm64 构建成功；aapt 校验 `versionCode=350 / versionName=2.0.150`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
+- APK 产物：`/workspace/release/camby-2.0.150-release-arm64.apk`（66 MB，sha256 `f4066518e7afaa6235b5db80b0149cc399dca3d95972a633e783865fbac9ba20`）。
