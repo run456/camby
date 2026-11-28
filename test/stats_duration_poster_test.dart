@@ -165,8 +165,8 @@ void main() {
   });
 
   group('版本号', () {
-    test('升到 2.0.144 (344)', () {
-      expect(kClientVersion, '2.0.144');
+    test('升到 2.0.145 (345)', () {
+      expect(kClientVersion, '2.0.145');
     });
   });
 }

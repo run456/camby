@@ -14,6 +14,32 @@ import '../widgets/liquid_press.dart';
 import '../widgets/poster_wall_card.dart';
 import '../widgets/tablet_row.dart';
 
+/// v2.0.145：「每日·看了什么」从「一部一行」改为横向观影胶片。
+/// 当天看 1 部还是 30 部，本卡高度都恒定；卡片自身可用宽度决定一行张数。
+/// 平板本卡在 calendar/day 的 7:5 右栏（约 480dp），故断点取 420 而非屏宽 840。
+const double kFilmStripWideBreakpoint = 420.0;
+
+/// 胶卡片之间的横向间距。
+const double kFilmCardGap = 8.0;
+
+/// 一行可见张数：平板右栏 6 张、手机 4 张。布局与单测共用同一判定。
+int filmStripVisibleCount(double width) =>
+    width >= kFilmStripWideBreakpoint ? 6 : 4;
+
+/// 胶片迷你海报的边长：按可见张数与可用宽算出，保证一行正好铺满 n 张。
+/// 高度固定（不随当天影片数增长），是「不再太长」的关键。
+double filmCardWidth(double availableWidth, int visible) =>
+    (availableWidth - kFilmCardGap * (visible - 1)) / visible;
+
+/// 胶片卡时长角标：紧凑文案（<1 分 / N 分 / N.N 时）。
+String filmStripBadge(double minutes) {
+  if (minutes <= 0) return '';
+  final mins = minutes.round();
+  if (mins < 1) return '<1分';
+  if (mins < 60) return '$mins分';
+  return '${(minutes / 60).toStringAsFixed(1)}时';
+}
+
 /// 统计页的视图。v2.0.86 用户确认：默认落「日历」，底部导航一个像素不动。
 /// v2.0.130 新增 `year`（观影年报）。
 enum StatsMode { calendar, insight, year }
@@ -688,12 +714,37 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
               ),
             )
           else
-            for (var i = 0; i < groups.length; i++) ...[
-              if (i > 0) const SizedBox(height: 8),
-              _EventRow(e: groups[i].event, times: groups[i].times),
-            ],
+            // v2.0.145：一部一行 → 横向观影胶片，高度与影片数彻底解耦。
+            LayoutBuilder(
+              builder: (context, box) => _FilmStrip(
+                groups: groups,
+                availableWidth: box.maxWidth,
+                onOpenDetail: (g) => _showFilmDetail(g),
+                onOpenAll: () => _showDayAll(groups),
+              ),
+            ),
         ],
       ),
+    );
+  }
+
+  /// v2.0.145：点胶片卡片弹出该片完整详情（时长/进度/来源/估算收进弹层）。
+  void _showFilmDetail(DayEventGroup group) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _FilmDetailSheet(group: group),
+    );
+  }
+
+  /// v2.0.145：「查看全部」兜底——复用原 [_EventRow] 的完整紧凑列表。
+  void _showDayAll(List<DayEventGroup> groups) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _DayAllSheet(groups: groups),
     );
   }
 
@@ -856,6 +907,421 @@ class _Metric extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// v2.0.145：单日明细横向观影胶片。
+///
+/// 当天 N 部片排成一条可横滑的迷你海报带，卡高恒定（海报 + 片名 + 次数/时长
+/// + 细进度条），无论 1 部还是 30 部都只占这一行；末尾「查看全部」格进入原
+/// 完整列表兜底。点任意一张弹出 [_FilmDetailSheet] 看时长/进度/来源。
+class _FilmStrip extends StatelessWidget {
+  const _FilmStrip({
+    required this.groups,
+    required this.availableWidth,
+    required this.onOpenDetail,
+    required this.onOpenAll,
+  });
+
+  final List<DayEventGroup> groups;
+  final double availableWidth;
+  final ValueChanged<DayEventGroup> onOpenDetail;
+  final VoidCallback onOpenAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = filmStripVisibleCount(availableWidth);
+    final cardW = filmCardWidth(availableWidth, visible);
+    // 海报按 2:3 竖版，宽由可用宽均分得到；整卡高度固定，与 groups.length 无关。
+    final posterH = cardW * 1.42;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: posterH + 40,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.antiAlias,
+            itemCount: groups.length + 1,
+            separatorBuilder: (_, __) => const SizedBox(width: kFilmCardGap),
+            itemBuilder: (_, i) {
+              if (i == groups.length) {
+                return SizedBox(
+                  width: cardW,
+                  child: LiquidPress(
+                    radius: 10,
+                    onTap: onOpenAll,
+                    child: Container(
+                      height: posterH,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.w.withValues(alpha: 0.16),
+                        ),
+                        color: AppColors.w.withValues(alpha: 0.03),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 16,
+                            color: AppColors.primary,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '查看全部',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          Text(
+                            '${groups.length} 部',
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              color: AppColors.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return _FilmCard(
+                group: groups[i],
+                width: cardW,
+                posterHeight: posterH,
+                index: i + 1,
+                onTap: () => onOpenDetail(groups[i]),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '← 横滑看更多 · 点卡片看详情',
+          style: TextStyle(fontSize: 9, color: AppColors.muted),
+        ),
+      ],
+    );
+  }
+}
+
+class _FilmCard extends StatelessWidget {
+  const _FilmCard({
+    required this.group,
+    required this.width,
+    required this.posterHeight,
+    required this.index,
+    required this.onTap,
+  });
+
+  final DayEventGroup group;
+  final double width;
+  final double posterHeight;
+  final int index;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = group.event;
+    final badge = filmStripBadge(e.minutes);
+    final meta = group.times > 1 ? '共 ${group.times} 次' : '1 次';
+    return SizedBox(
+      width: width,
+      child: LiquidPress(
+        radius: 10,
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: width,
+                height: posterHeight,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: CachedImage(
+                        url: e.posterUrl,
+                        memWidth: 200,
+                        filterQuality: FilterQuality.medium,
+                        fallbackLabel: e.name,
+                        errorWidget: Container(
+                          color: AppColors.secondary.withValues(alpha: 0.22),
+                          child: Icon(
+                            Icons.movie_outlined,
+                            size: 17,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (group.times > 1)
+                      Positioned(
+                        right: 4,
+                        top: 4,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(7),
+                            color: AppColors.primary.withValues(alpha: 0.92),
+                          ),
+                          child: Text(
+                            '×${group.times}',
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (badge.isNotEmpty)
+                      Positioned(
+                        left: 4,
+                        bottom: 4,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            color: const Color(0xB3000000),
+                          ),
+                          child: Text(
+                            badge,
+                            style: const TextStyle(
+                              fontSize: 8.5,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              e.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              meta,
+              style: TextStyle(fontSize: 8.5, color: AppColors.muted),
+            ),
+            const SizedBox(height: 3),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: e.progress.clamp(0.0, 1.0).toDouble(),
+                minHeight: 2.5,
+                backgroundColor: AppColors.w.withValues(alpha: 0.10),
+                valueColor: AlwaysStoppedAnimation(AppColors.accent),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// v2.0.145：点胶片卡弹出的单片详情（原 _EventRow 的完整信息 + 来源/估算）。
+class _FilmDetailSheet extends StatelessWidget {
+  const _FilmDetailSheet({required this.group});
+  final DayEventGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = group.event;
+    return FractionallySizedBox(
+      heightFactor: 0.55,
+      child: Glass(
+        margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        radius: 22,
+        blur: 22,
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    e.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: SizedBox(
+                    width: 84,
+                    height: 120,
+                    child: CachedImage(
+                      url: e.posterUrl,
+                      memWidth: 240,
+                      filterQuality: FilterQuality.medium,
+                      fallbackLabel: e.name,
+                      errorWidget: Container(
+                        color: AppColors.secondary.withValues(alpha: 0.22),
+                        child: Icon(
+                          Icons.movie_outlined,
+                          size: 22,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        e.isEpisode ? '剧集' : '电影',
+                        style: TextStyle(fontSize: 10, color: AppColors.muted),
+                      ),
+                      const SizedBox(height: 8),
+                      _DetailChip(
+                        label: group.times > 1
+                            ? '当天看了 ${group.times} 次'
+                            : '当天看了 1 次',
+                      ),
+                      const SizedBox(height: 6),
+                      if (e.progress >= 0.97)
+                        const _DetailChip(label: '已看完')
+                      else if (e.progress > 0)
+                        _DetailChip(label: '看到 ${(e.progress * 100).round()}%'),
+                      const SizedBox(height: 6),
+                      if (e.minutes > 0)
+                        _DetailChip(label: '累计 ${filmStripBadge(e.minutes)}'),
+                      const SizedBox(height: 6),
+                      _DetailChip(
+                        label: e.isEstimated ? '估算' : watchSourceLabel(e.source),
+                        warn: e.isEstimated,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailChip extends StatelessWidget {
+  const _DetailChip({required this.label, this.warn = false});
+  final String label;
+  final bool warn;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        color: (warn ? AppColors.warn : AppColors.primary)
+            .withValues(alpha: 0.16),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          color: warn ? AppColors.warn : const Color(0xFFA9C4FF),
+        ),
+      ),
+    );
+  }
+}
+
+/// v2.0.145：「查看全部」兜底弹层——原完整紧凑列表，一条不漏。
+class _DayAllSheet extends StatelessWidget {
+  const _DayAllSheet({required this.groups});
+  final List<DayEventGroup> groups;
+
+  @override
+  Widget build(BuildContext context) {
+    return FractionallySizedBox(
+      heightFactor: 0.72,
+      child: Glass(
+        margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        radius: 22,
+        blur: 22,
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '这天看了什么 · 全部 ${groups.length} 部',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '同一部片当天多次已合并；时长 / 进度 / 来源一目了然。',
+              style: TextStyle(fontSize: 10.5, color: AppColors.muted),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: ListView.separated(
+                itemCount: groups.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, i) =>
+                    _EventRow(e: groups[i].event, times: groups[i].times),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _EventRow extends StatelessWidget {

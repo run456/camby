@@ -69,7 +69,7 @@ void main() {
     });
 
     test('版本号升到 2.0.140 (340)', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.144+344'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.145+345'), isTrue);
     });
   });
 }

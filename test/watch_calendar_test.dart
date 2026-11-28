@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:camby/pages/stats_page.dart';
+import 'package:camby/pages/watch_calendar_page.dart';
 
 /// v2.0.86：「最近添加」虚拟媒体库 + 观影日历的回归守卫。
 ///
@@ -449,6 +450,49 @@ void main() {
       ]);
       expect(c.month(2024, 2).activeDays, 1);
       expect(c.month(2024, 2).minutes, 30);
+    });
+  });
+
+  group('v2.0.145 · 每日看了什么横向观影胶片', () {
+    test('一行张数：手机 4 / 平板 6，只看卡片可用宽度', () {
+      expect(kFilmStripWideBreakpoint, 420.0);
+      expect(filmStripVisibleCount(360), 4);
+      expect(filmStripVisibleCount(419.9), 4);
+      expect(filmStripVisibleCount(420), 6);
+      expect(filmStripVisibleCount(480), 6);
+      // 平板 dayCard 在 7:5 右栏（约 480dp）也能显示 6 张。
+    });
+
+    test('卡片宽度：n 张+间距正好铺满可用宽，不溢出', () {
+      for (final width in [280.0, 360.0, 480.0, 700.0]) {
+        final n = filmStripVisibleCount(width);
+        final cardW = filmCardWidth(width, n);
+        expect(cardW * n + kFilmCardGap * (n - 1), closeTo(width, 0.001));
+        expect(cardW, greaterThan(20));
+      }
+    });
+
+    test('时长角标：紧凑文案与边界', () {
+      expect(filmStripBadge(0), '');
+      expect(filmStripBadge(-5), '');
+      expect(filmStripBadge(0.4), '<1分');
+      expect(filmStripBadge(0.5), '1分'); // round(.5)=1
+      expect(filmStripBadge(9), '9分');
+      expect(filmStripBadge(59.4), '59分');
+      expect(filmStripBadge(59.6), '1.0时');
+      expect(filmStripBadge(90), '1.5时');
+    });
+
+    test('源码守卫：纵向长列表改胶片，详情与查看全部仍在', () {
+      final page = src('lib/pages/watch_calendar_page.dart');
+      expect(page.contains('class _FilmStrip extends StatelessWidget'), isTrue);
+      expect(page.contains('scrollDirection: Axis.horizontal'), isTrue);
+      expect(page.contains('class _FilmDetailSheet extends StatelessWidget'), isTrue);
+      expect(page.contains('class _DayAllSheet extends StatelessWidget'), isTrue);
+      // 旧的「一部一行 for 循环」必须移除，否则仍会被撑长。
+      expect(page.contains('for (var i = 0; i < groups.length; i++) ...['), isFalse);
+      // 数据口径未变：同片合并仍来自 mergedEventsOn。
+      expect(page.contains('cal.mergedEventsOn(d)'), isTrue);
     });
   });
 
@@ -1003,13 +1047,13 @@ void main() {
     });
 
     test('版本与文档同步到 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.144+344'), isTrue);
-      expect(src('README.md').contains('v2.0.144 (344)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.144 (344)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.145+345'), isTrue);
+      expect(src('README.md').contains('v2.0.145 (345)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.145 (345)'), isTrue);
       expect(src('VERIFICATION.md').contains('§100'), isTrue);
       expect(src('VERIFICATION.md').contains('§109'), isTrue);
       expect(
-        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.144 "),
+        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.145 "),
         isTrue,
       );
     });

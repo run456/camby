@@ -4866,3 +4866,24 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 逐文件跑 107 个测试文件（排除偶发的 online_subtitle）发现并修复 4 处断言后全过；全量 `flutter test --concurrency=1`：**1005 passed / 0 failed**（`online_subtitle_test.dart` GBK 初始化竞态 did-not-complete 仍为历史偶发，单文件单跑通过）。
 - Release arm64 构建成功；aapt 校验 `versionCode=344 / versionName=2.0.144`。
 - APK 产物：`/workspace/release/camby-2.0.144-release-arm64.apk`（66 MB，sha256 `5321167dd2b1733239350c6a5e673c925682d34636e0451c6a8f9e2410f5379f`）。
+
+## §155 v2.0.145（「每日·看了什么」横向观影胶片 · 高度与影片数解耦）
+
+**用户反馈**：统计「每日·看了什么」一部一行，列出来太长，要求重新设计（给出设计稿并确认采用「横向观影胶片」方案）。
+
+**根因**：`_dayCard` 用 `for (var i=0; i<groups.length; i++) _EventRow(...)` 纵向铺开，每行约 66px（34×50 海报 + 片名 + 进度条 + 时长 + 来源标签），当天十几部就把卡片和整页撑得很长；看得越多列表越长。
+
+**修复（设计稿确认：横向观影胶片）**：
+- `watch_calendar_page.dart` 新增纯函数 `filmStripVisibleCount(width)`（卡片可用宽 ≥420 → 6 张，手机 4 张）/ `filmCardWidth(width, n)`（n 张 + 间距正好铺满）/ `filmStripBadge(minutes)`（紧凑时长角标：`<1分`/`N分`/`N.N时`）。
+- `_dayCard` 原 for 循环改 `LayoutBuilder` + `_FilmStrip`：当天影片横向排成一条可横滑迷你海报带，卡高 = `posterH + 40` 恒定，与 `groups.length` 无关；末尾常驻「查看全部 N 部」格。带内每卡：迷你海报（次数 >1 右上角「×N」、左下时长角标）+ 片名 + 次数 + 细进度条。
+- 低频信息收进弹层：点卡片弹 `_FilmDetailSheet`（时长/进度/来源/估算 chip + 84×120 海报）；点「查看全部」弹 `_DayAllSheet`（复用原 `_EventRow` 完整紧凑列表，一条不漏）。
+- 数据口径不变：同片合并仍走 `cal.mergedEventsOn(d)`，次数/时长/进度/来源均未改；日历/概览/海报墙统计不受影响。
+- 版本 `2.0.144+344`→`2.0.145+345`，CHANGELOG 保留 2.0.144 历史条目并新增本节；`kClientVersion`/DLNA UA/GIF UA 同步。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- `watch_calendar_test.dart` 新增 `v2.0.145 · 每日看了什么横向观影胶片` 组（4 用例：一行张数 / 卡宽铺满不溢出 / 时长角标边界 / 源码守卫），新增 `import watch_calendar_page.dart`；版本守卫同步到 2.0.145。
+- 全量 `flutter test --concurrency=1`：**1009 passed / 0 failed**（比 v2.0.144 的 1005 多 4 个，即本次新增胶片用例）。`online_subtitle_test.dart` GBK 初始化竞态 did-not-complete 仍为历史偶发，单文件单跑 / `--plain-name` 单跑通过；`light_theme_golden_test.dart` 浅色首页字体/动画相位 diff，按惯例 `--update-goldens` 重录后通过。
+- `flutter analyze`：**0 error / 0 warning**（264 条均为存量 info 级 deprecated/unnecessary 提示）。
+- Release arm64 构建成功；aapt 校验 `versionCode=345 / versionName=2.0.145`。
+- APK 产物：`/workspace/release/camby-2.0.145-release-arm64.apk`（66 MB，sha256 `da30c9971ac4bd0db20f7140c6a016dc2abd42f995c175b7467452ba9e09c4a2`）。
