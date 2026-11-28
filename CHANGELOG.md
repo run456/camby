@@ -1,10 +1,21 @@
 # 更新日志（Changelog）
 
-> Camby 历次发版记录。当前最新版本：**v2.0.142 (342)**。
+> Camby 历次发版记录。当前最新版本：**v2.0.144 (344)**。
 > **2.x.x** 为 WorkBuddy 持续迭代线；**1.7.x** 为早期反编译重建与取证基线（重建取证过程见文末「源码重建说明」）。
 > 源码仓库：[github.com/run456/camby](https://github.com/run456/camby)
 
 ## 发版记录
+
+### v2.0.144 (344) 角标移片名下方 · 按片名补库内封面 · 三处榜单剔除库外影片
+
+- **角标不挡海报**：海报卡角标从海报右上角移到片名区（底部渐变条内、片名上方），分享图同步，海报画面不再被遮挡。
+- **库内有封面却不显示**：观看事件的 itemId 有时与库条目 id 对不上，导致反查不到库内封面。新增归一化片名索引 `buildPosterByNameIndex` / `normalizeWatchName`，id 反查失败时按片名兜底取库内海报。
+- **库外影片直接剔除**：偏好影片 / 月度观影 / 年度观影三处榜单先过滤掉媒体库里已不存在的 itemId，不再占 12 个格子、不进统计；byId 改用全量 items 反查（事件已按 scope 过滤），库内影片不再被误标「库外影片」。
+
+### v2.0.143 (343) 统计角标叠加时长 · 库外影片按itemId补海报
+
+- **统计叠加时长**：偏好影片 / 月度观影 / 年度观影三处海报墙，角标从「X 次」改为「X次·N分」（次数为主、时长为辅；时长读不到退化为「X次」）。排序仍是次数降序，次数相同时按累计时长降序。新增统一纯函数 `aggregateWatchStats` / `watchBadge`（三处共用、口径一致）。
+- **库外影片补海报**：活动日志里已不在当前库的观看记录，原本因反查不到库条目而显示灰色占位。现在 `_resolveActivityNames` 反查片名的同时按 itemId 拼出海报地址（`imageUrl(id)`，绿联会现算、不依赖 ImageTags），watchEvents 与三处海报墙逐层兜底，取不到才用占位色块。
 
 ### v2.0.142 (342) 长按画面临时 2.5× · 图片缓存优化解决平板未响应
 
@@ -24,7 +35,7 @@
   - 新增 `_appliedViewId` 记录已加载的库，`_onStateChanged` 用静态方法 `needsViewReload(applied, current)` 检测 viewId 变化，变化即清空 `_viewItems`/`_cacheKey` 并 `reset:true` 强制重载。
   - `_selectView` 的清空重载统一收敛到 `_onStateChanged`（setter 同步 notify），避免重复加载；虚拟库排序偏好仍在 `_selectView` 内调整。
   - `_loadView` 加竞态防护：await 期间 viewId 又变（跨入口 + chip 连点）则丢弃过期结果，并复位 `_viewLoading`，防止旧库列表覆盖新库。
-- **验证**：静态分析 0 error / 0 warning；全量测试通过（新增切库重载判定单测 + 源码守卫）；aapt 校验 versionCode=342 / versionName=2.0.142。
+- **验证**：静态分析 0 error / 0 warning；全量测试通过（新增切库重载判定单测 + 源码守卫）；aapt 校验 versionCode=344 / versionName=2.0.144。
 
 ### v2.0.139 (339) 修复预告片无法播放 · 弹窗分流 + MPV 起播确认 + 预告片字段补齐
 
@@ -37,7 +48,7 @@
   - `strm_boot_overlay.dart`：弹窗副文案与插件提示按 `isStrm` 分流，本地片显示「正在连接媒体服务器并读取视频信息」，不再误报 STRM。
   - `player_page.dart`：`_start()` 的 MPV 起播增加轮询确认（首帧或错误，最多 1.5s），读到错误即抛、让 `_tryAll` 继续试 direct / HLS 兜底；覆盖所有服务器，正常片源首帧出来即放行不拖慢。
   - `emby_client.dart`：`_trailerProbes` 全部端点补 `Fields=Path,ExtraType,MediaSources,MediaStreams,Container,Overview,RunTimeTicks`，`_libraryTrailers` 补 `MediaSources,Container`，修好 strm 预告片的 `isStrm` 识别。
-- **验证**：静态分析 0 error / 0 warning；全量测试通过（新增预告片字段、弹窗分流、MPV 起播确认守卫）；APK 校验 versionCode=342 / versionName=2.0.142。
+- **验证**：静态分析 0 error / 0 warning；全量测试通过（新增预告片字段、弹窗分流、MPV 起播确认守卫）；APK 校验 versionCode=344 / versionName=2.0.144。
 
 ### v2.0.138 (338) strm 片源（含预告片）强制 MPV 内核 · 修复 Exo Source error
 
@@ -47,7 +58,7 @@
   - `playback_plan.dart`：`resolvePlaybackPlan` 新增 `isStrm`（默认取 `item.isStrm`），strm 片源纳入 `forceMpv` —— 起播强制 MPV。
   - `boot_watch.dart`：`shouldFallback` / `showSwitchButton` 新增 `isStrm`，strm 时不自动回退 Exo、不显示「切到 Exo」按钮（切过去必然失败）。
   - `player_page.dart` / `strm_boot_overlay.dart`：两处调用传入 `item.isStrm`。用户仍可在顶栏手动切内核（尊重主动选择）。
-- **验证**：静态分析 0 error / 0 warning；全量测试通过（新增 strm 强制 MPV、不回退守卫）；APK 校验 versionCode=342 / versionName=2.0.142。
+- **验证**：静态分析 0 error / 0 warning；全量测试通过（新增 strm 强制 MPV、不回退守卫）；APK 校验 versionCode=344 / versionName=2.0.144。
 
 ### v2.0.137 (337) 三处海报墙口径统一到事件流 · 偏好影片≥年度≥月度
 

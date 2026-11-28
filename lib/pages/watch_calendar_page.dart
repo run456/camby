@@ -698,6 +698,9 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
   }
 
   Widget _posterWall(List<WatchEvent> events, MonthSummary sum) {
+    // v2.0.144：先剔除库外影片（媒体库里找不到条目的事件），不占 12 格。
+    final libraryIds = {for (final e in widget.state.items) e.id};
+    events = events.where((e) => libraryIds.contains(e.itemId)).toList(growable: false);
     final prefix =
         '${sum.year.toString().padLeft(4, '0')}-${sum.month.toString().padLeft(2, '0')}-';
     // 角标要显示「本月这部片一共看了多久」，不是海报恰好取到的那一条事件
@@ -739,7 +742,8 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
         PosterWallItem(
           name: e.name,
           posterUrl: e.posterUrl,
-          badge: '${counts[e.itemId] ?? 0} 次',
+          // v2.0.143：次数为主、角标叠加本月累计时长。
+          badge: watchBadge(counts[e.itemId] ?? 0, minutesByItem[e.itemId] ?? 0),
         ),
     ];
 

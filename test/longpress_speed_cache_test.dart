@@ -70,7 +70,7 @@ void main() {
   });
 
   test('版本号', () {
-    expect(src('lib/models.dart').contains("kClientVersion = '2.0.142'"),
+    expect(src('lib/models.dart').contains("kClientVersion = '2.0.144'"),
         isTrue);
   });
 }

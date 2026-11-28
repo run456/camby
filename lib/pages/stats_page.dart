@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../watch_history.dart';
 import '../layout.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/glass_sheet.dart';
@@ -1531,7 +1532,7 @@ class _TopMoviesState extends State<_TopMovies> {
     if (widget.movies.isEmpty) {
       return _SectionCard(
         title: '偏好影片',
-        badge: const _SourceBadge(text: '全时段观看次数'),
+        badge: const _SourceBadge(text: '全时段次数·时长'),
         child: _statsEmpty(
           context,
           '暂无观看记录（观看事件流还是空的；用同一账号在任意设备/官方客户端看过的影片都会按次数出现在这里）',
@@ -1543,8 +1544,13 @@ class _TopMoviesState extends State<_TopMovies> {
         PosterWallItem(
           name: (m['name'] as String?) ?? (m['item'] as MediaItem?)?.name ?? '库外影片',
           posterUrl: (m['item'] as MediaItem?)?.posterUrlFor(320) ??
-              (m['item'] as MediaItem?)?.posterUrl,
-          badge: '${(m['count'] as int?) ?? 0} 次',
+              (m['item'] as MediaItem?)?.posterUrl ??
+              (m['posterUrl'] as String?),
+          // v2.0.143：次数为主、角标叠加时长（未知时长退化成「X次」）。
+          badge: watchBadge(
+            (m['count'] as int?) ?? 0,
+            (m['minutes'] as num?)?.toDouble() ?? 0,
+          ),
         ),
     ];
     return Glass(
@@ -1575,7 +1581,7 @@ class _TopMoviesState extends State<_TopMovies> {
           PosterWallSection(
             boundaryKey: _shareKey,
             title: '偏好影片 TOP 12',
-            subtitle: '全时段观看次数 · 按观看次数排序 · 前 12 部',
+            subtitle: '全时段 · 次数为主时长为辅 · 前 12 部',
             icon: Icons.star_rounded,
             items: items,
             emptyText: '暂无观看记录',

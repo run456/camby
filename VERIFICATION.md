@@ -4821,3 +4821,48 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 全量 `flutter test --concurrency=1`：**986 passed / 0 failed**。
 - Release arm64 构建成功；aapt 校验 `versionCode=342 / versionName=2.0.142`。
 - APK 产物：`/workspace/release/camby-2.0.142-release-arm64.apk`（66 MB，sha256 `adb86aa50e9971c27217d90129f0fd17245b9e8f81176209cb2bd115387b3546`）。
+
+## §153 v2.0.143（统计角标叠加时长 · 库外影片按itemId补海报）
+
+**用户反馈**：① 观影月报 / 偏好统计之类都只看次数，是否应叠加播放时长；② 截图里有几条观看记录没显示海报（灰色胶片占位）。
+
+**定位**：
+1. 三处榜单（偏好影片 topMoviesFromEvents / 月报 _posterWall / 年报）都按 itemId 累加**次数**排序、角标「X 次」；`WatchEvent.minutes` 数据一直在，但月报只在次数相同时拿它做次级排序，既不参与主排序也不展示。
+2. 「看了什么」列表用 `e.posterUrl` 加载、空则 `Icons.movie_outlined` 占位；海报靠 `byId[e.itemId]?.posterUrl` 从**当前库**反查，库外/已移除影片反查不到 → 空。当时只有 `_resolveActivityNames` 反查库外条目的**名字**，没查海报。
+
+**修复（用户确认：次数为主+时长展示 / 按itemId反查补海报）**：
+- `watch_history.dart` 新增纯函数 `aggregateWatchStats(events, prefix)`（按 itemId 聚合次数+时长，prefix 支持全时段/月/年）与 `watchBadge(count, minutes)`（紧凑角标「X次·N分」，时长未知退化为「X次」，不足 1 分钟记 1 分）。
+- 三处榜单角标统一改 `watchBadge`：偏好（map 加 minutes 字段）/ 月报（`minutesByItem` 现成）/ 年报（tops 元组扩为五元组 `(item,name,count,minutes,posterUrl)`）；排序次数为主、时长次级、itemId 稳定。统计口径说明文案（kMonthlyExplain / kYearTopExplain）同步。
+- `AppState._resolveActivityNames` 反查片名时，按 `imageUrl(id, maxWidth:320)` 为库外条目拼海报地址存 `_activityPosters`（绿联 /Items/{id}/Images/Primary 现算、不依赖 ImageTags，无额外网络请求）；`watchEvents` 逐层兜底 库内海报→反查海报；偏好影片 / 年报海报墙同样兜底；换服务器清空。单日明细列表走 `watchEvents`，自动生效。
+- 版本 `2.0.142+342`→`2.0.143+343`，CHANGELOG 保留 2.0.142 历史条目并新增本节。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- 新增 `test/stats_duration_poster_test.dart`：14 用例（聚合 prefix 过滤 / 全时段 / 0 时长、角标格式与退化、海报反查映射与逐层兜底、三处统一 watchBadge、口径文案、版本号），全通过。
+- 更新受影响旧守卫：`stream_auth_poster_test` / `watch_calendar_test` / `watch_scope_test` / `stats_explain_test` / `tablet_poster_trailer_test`(×2) 的旧「X 次」/ `for (final e in watchEvents)` 断言。
+- 全量 `flutter test --concurrency=1`：**1000 passed / 0 failed**（并行/多次串行时 `online_subtitle_test.dart` GBK 用例曾现 did-not-complete 初始化竞态，单文件单跑通过，历史偶发；`light_theme_golden_test.dart` 浅色首页 again 字体/动画相位 diff，按惯例 `--update-goldens` 重录后通过）。
+- Release arm64 构建成功；aapt 校验 `versionCode=343 / versionName=2.0.143`。
+- APK 产物：`/workspace/release/camby-2.0.143-release-arm64.apk`（66 MB，sha256 `ae658ed8e9578dee5405681421b0339d7f23966d8a065107be98860171032d81`）。
+
+## §154 v2.0.144（角标移片名下方 · 按片名补库内封面 · 三处榜单剔除库外影片）
+
+**用户反馈（截图）**：① 观看历史里有几条影片库里明明有封面却不显示；② 海报墙角标（次数/分钟）盖住了海报画面，要移到影片下方；③ 库外影片（灰色占位）直接从统计剔除、不记录。
+
+**根因**：
+1. 观看事件 itemId 有时与媒体库条目 id 对不上（活动日志来源），`byId[e.itemId]?.posterUrl` 反查失败 → 空海报；v2.0.143 的按 itemId 反查只覆盖"完全库外"条目，未覆盖"库内有但 id 对不上"。
+2. 角标是 `Positioned(top:4,right:4)` 盖在海报右上角。
+3. 三处榜单（偏好/月报/年报）都保留 `byId==null` 的库外条目占格子。
+
+**修复**：
+- 角标：`PosterWallCard._posterTile` 改为底部渐变条内 `Column`（角标小胶囊 + 片名），空角标不渲染，海报画面不再被遮挡；分享图同步。
+- 补封面：`watch_history.dart` 新增 `normalizeWatchName`（小写/去空白/全角空格）与 `buildPosterByNameIndex`（归一化片名→海报，跳过空海报、同名保留首个）；`AppState` 加缓存字段 `_posterByNameIndex`（`_invalidateDerived` 失效），`watchEvents` 内抽 `posterFor(e)` 统一兜底：事件自带 → 库内 id 海报 → itemId 反查 → 片名归一化反查；三条事件路径（活动日志/已看历史/本机）都用 `posterFor`。
+- 剔除库外：三处榜单在聚合前按 `_items`/`state.items` 的 id 集合过滤掉库外事件（`libraryIds.contains(e.itemId)`），不占 12 格；byId/names 改用全量 `_items` 反查（事件已按 scope 过滤，不会再引入跨库条目），库内影片不再被误标"库外影片"。
+- 版本 `2.0.143+343`→`2.0.144+344`，CHANGELOG 保留 2.0.143 历史条目并新增本节。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- `stats_duration_poster_test.dart` 扩到 19 用例（新增片名归一化 / 索引构建 / 角标位置 / 库外剔除 / byId 全量反查），全通过。
+- 更新 4 个受影响守卫：`stats_explain_test` / `tablet_poster_trailer_test`(×2) 的 `aggregateWatchStats(inLibrary`；`stream_auth_poster_test` 角标空渲染断言；`stats_duration_poster_test` 的 posterFor 兜底断言。
+- 逐文件跑 107 个测试文件（排除偶发的 online_subtitle）发现并修复 4 处断言后全过；全量 `flutter test --concurrency=1`：**1005 passed / 0 failed**（`online_subtitle_test.dart` GBK 初始化竞态 did-not-complete 仍为历史偶发，单文件单跑通过）。
+- Release arm64 构建成功；aapt 校验 `versionCode=344 / versionName=2.0.144`。
+- APK 产物：`/workspace/release/camby-2.0.144-release-arm64.apk`（66 MB，sha256 `5321167dd2b1733239350c6a5e673c925682d34636e0451c6a8f9e2410f5379f`）。

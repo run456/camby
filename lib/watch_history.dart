@@ -71,6 +71,55 @@ aggregateMonthWatchMinutes(List<WatchEvent> events, String monthPrefix) {
   return (minutes: minutes, estimated: estimated);
 }
 
+/// v2.0.143：按 itemId 聚合观看次数与累计时长（偏好/月报/年报三处共用）。
+///
+/// [prefix] 为日期前缀：偏好传 ''（全时段）、月报传 'YYYY-MM-'、年报传 'YYYY-'。
+/// 次数 = Start/Stop 会话数（每条 WatchEvent 一次）；时长 = 各条 minutes 累加。
+/// 时长为 0（只有起播、时长未知）的条目仍计入次数，角标据此只显示次数。
+({Map<String, int> counts, Map<String, double> minutes})
+aggregateWatchStats(List<WatchEvent> events, String prefix) {
+  final counts = <String, int>{};
+  final minutes = <String, double>{};
+  for (final e in events) {
+    if (!e.date.startsWith(prefix)) continue;
+    counts[e.itemId] = (counts[e.itemId] ?? 0) + 1;
+    minutes[e.itemId] = (minutes[e.itemId] ?? 0) + e.minutes;
+  }
+  return (counts: counts, minutes: minutes);
+}
+
+/// v2.0.143：海报墙角标文案 —— 「X次·N分」，时长未知时退化为「X次」。
+///
+/// 紧凑格式适配 9px 单行角标：分钟取整，>0 才拼；不足 1 分钟记作 1 分
+/// （避免「0分」误导成没看过）。抽成纯函数供三处与测试复用，口径一致。
+String watchBadge(int count, double minutes) {
+  if (minutes <= 0) return '$count次';
+  final m = minutes < 1 ? 1 : minutes.round();
+  return '$count次·${m}分';
+}
+
+/// v2.0.144：片名归一化 —— 去首尾空白、转小写、合并空白与常见全角空格。
+/// 用于观看事件片名与库条目的兜底匹配（活动日志 itemId 有时对不上库条目 id，
+/// 但片名一致）。抽成纯函数便于单测。
+String normalizeWatchName(String name) => name
+    .trim()
+    .toLowerCase()
+    .replaceAll('\u3000', ' ')
+    .replaceAll(RegExp(r'\s+'), ' ');
+
+/// v2.0.144：按归一化片名建立「片名 → 海报地址」索引，供观看事件补封面兜底。
+/// 只收录有海报的条目；同名多条时保留先出现的一条（库内通常唯一）。
+Map<String, String> buildPosterByNameIndex(Iterable<({String name, String? posterUrl})> items) {
+  final out = <String, String>{};
+  for (final it in items) {
+    if (it.posterUrl == null || it.posterUrl!.isEmpty) continue;
+    final key = normalizeWatchName(it.name);
+    if (key.isEmpty) continue;
+    out.putIfAbsent(key, () => it.posterUrl!);
+  }
+  return out;
+}
+
 /// 单日明细里「同一部片合并后」的一条展示项（v2.0.121）。
 ///
 /// [event] 是合并后的代表事件（时长已累加、进度取最大）；

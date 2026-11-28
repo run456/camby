@@ -100,25 +100,42 @@ class _YearReportViewState extends State<YearReportView> {
     final cal = WatchCalendar(events);
     final sum = cal.year(_year);
 
-    // 年度偏好影片：在全年事件上按 itemId 聚合次数，降序取前 12。
-    // v2.0.141：用排除预告片后的事件流，与偏好影片 / 月报海报墙口径一致；
-    // 概览 / 日历仍用全量 events（预告片确实看过，只是不参与偏好排名）。
+    // 年度偏好影片：在全年事件上按 itemId 聚合次数，次数为主、时长为辅排序。
+    // v2.0.143：角标叠加时长；v2.0.141：用排除预告片后的事件流，与偏好影片 /
+    // 月报海报墙口径一致；概览 / 日历仍用全量 events（预告片确实看过，只是不参与偏好排名）。
     final yearPrefix = '$_year-';
-    final counts = <String, int>{};
-    for (final e in widget.state.countableWatchEvents) {
-      if (!e.date.startsWith(yearPrefix)) continue;
-      counts[e.itemId] = (counts[e.itemId] ?? 0) + 1;
-    }
-    final byId = {for (final e in widget.state.scopedItems) e.id: e};
+    // v2.0.144：先剔除库外影片（_items 里找不到条目的事件），不占 12 格。
+    final libraryIds = {for (final e in widget.state.items) e.id};
+    final inLibrary = widget.state.countableWatchEvents
+        .where((e) => libraryIds.contains(e.itemId))
+        .toList(growable: false);
+    final stats = aggregateWatchStats(inLibrary, yearPrefix);
+    final counts = stats.counts;
+    final minutes = stats.minutes;
+    // 事件已按 scope 过滤，用全量 items 反查避免库内影片被误标库外。
+    final byId = {for (final e in widget.state.items) e.id: e};
     final names = <String, String>{
-      for (final e in widget.state.scopedItems) e.id: e.name,
+      for (final e in widget.state.items) e.id: e.name,
       ...widget.state.activityItemNames,
     };
     final ranked = counts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    final tops = <(MediaItem?, String, int)>[];
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        if (byCount != 0) return byCount;
+        final byMin = (minutes[b.key] ?? 0).compareTo(minutes[a.key] ?? 0);
+        if (byMin != 0) return byMin;
+        return a.key.compareTo(b.key);
+      });
+    final tops = <(MediaItem?, String, int, double, String?)>[];
     for (final e in ranked.take(PosterWallCard.maxItems)) {
-      tops.add((byId[e.key], names[e.key] ?? '库外影片', e.value));
+      tops.add((
+        byId[e.key],
+        names[e.key] ?? '库外影片',
+        e.value,
+        minutes[e.key] ?? 0,
+        // v2.0.143：库外影片用 itemId 反查拼出的海报兜底。
+        byId[e.key]?.posterUrl ?? widget.state.activityItemPosters[e.key],
+      ));
     }
 
     final content = Column(
@@ -239,7 +256,7 @@ class _YearCard extends StatelessWidget {
   });
 
   final YearSummary sum;
-  final List<(MediaItem?, String, int)> tops;
+  final List<(MediaItem?, String, int, double, String?)> tops;
   final bool topSharing;
   final GlobalKey topBoundaryKey;
   final VoidCallback onShareTop;
@@ -345,11 +362,12 @@ class _YearCard extends StatelessWidget {
     // v2.0.132：年度偏好影片换成月报同款深色 4×3 卡，角标为观看次数；
     // 除整份年报分享外，这张卡也能单独分享成同款 PNG。
     final topItems = [
-      for (final (item, name, count) in tops)
+      for (final (item, name, count, minutes, posterUrl) in tops)
         PosterWallItem(
           name: name,
-          posterUrl: item?.posterUrlFor(320) ?? item?.posterUrl,
-          badge: '$count 次',
+          posterUrl: item?.posterUrlFor(320) ?? item?.posterUrl ?? posterUrl,
+          // v2.0.143：次数为主、角标叠加时长。
+          badge: watchBadge(count, minutes),
         ),
     ];
     final topCard = Column(

@@ -60,6 +60,8 @@ class AppState extends ChangeNotifier {
   Map<String, String> _itemLibraryIndex = const {};
   LibraryStats? _scopedStatsCache;
   String? _scopedStatsKey;
+  /// v2.0.144：归一化片名 → 库内海报，观看事件补封面兜底（id 对不上时用）。
+  Map<String, String>? _posterByNameIndex;
   PlaybackReport? _playback;
   ActivitySummary? _activity;
   List<MediaItem> _recentPlayedItems = const [];
@@ -132,6 +134,21 @@ class AppState extends ChangeNotifier {
       for (final e in _items) e.id: e.name,
       ..._activityNames,
     };
+    // v2.0.144：id 反查失败时按片名兜底（活动日志 itemId 有时与库条目 id 对不上，
+    // 但片名一致）。索引按全量 _items 构建，一次缓存。
+    final posterByName = _posterByNameIndex ??= buildPosterByNameIndex(
+      _items.map((e) => (name: e.name, posterUrl: e.posterUrl)),
+    );
+    String? posterFor(WatchEvent e) {
+      final direct = e.posterUrl ??
+          byId[e.itemId]?.posterUrl ??
+          _activityPosters[e.itemId];
+      if (direct != null && direct.isNotEmpty) return direct;
+      // 名字可能是活动日志反查来的，用归一化片名找库内海报。
+      final nm = e.name.isNotEmpty ? e.name : names[e.itemId];
+      if (nm == null || nm.isEmpty) return null;
+      return posterByName[normalizeWatchName(nm)];
+    }
 
     // ① 服务器活动日志明细：跨端同一份，优先。
     final fromLog = filterWatchEventsForScope(
@@ -139,7 +156,8 @@ class AppState extends ChangeNotifier {
         for (final e in _activity?.events ?? const <WatchEvent>[])
           e.copyWith(
             name: e.name.isNotEmpty ? e.name : (names[e.itemId] ?? '库外影片'),
-            posterUrl: e.posterUrl ?? byId[e.itemId]?.posterUrl,
+            // v2.0.144：库内海报 → 按 itemId 反查 → 按片名兜底。
+            posterUrl: posterFor(e),
             isEpisode: byId[e.itemId]?.type == MediaType.episode,
             serverId: sid,
             libraryId: libraryIdFor(e.itemId),
@@ -153,7 +171,10 @@ class AppState extends ChangeNotifier {
     // ② 服务器已看历史估算：活动日志不可读（普通用户权限 / 超 800 条）时兜底，
     //    同样是服务器级，两端一致；时长按片长估算，来源标 imported。
     final fromHistory = filterWatchEventsForScope(
-      eventsFromHistory(_historySeeds(), days: 30),
+      <WatchEvent>[
+        for (final e in eventsFromHistory(_historySeeds(), days: 30))
+          e.copyWith(posterUrl: posterFor(e)),
+      ],
       scope,
       resolve: resolve,
     );
@@ -164,7 +185,7 @@ class AppState extends ChangeNotifier {
     return filterWatchEventsForScope(
       <WatchEvent>[
         for (final e in _watchEvents)
-          if (e.serverId == sid) e,
+          if (e.serverId == sid) e.copyWith(posterUrl: posterFor(e)),
       ],
       scope,
       resolve: resolve,
@@ -315,11 +336,18 @@ class AppState extends ChangeNotifier {
   Map<String, String> _activityNames = const {};
   Map<String, String> get activityItemNames => _activityNames;
 
-  /// 反查活动日志里、当前库列表中找不到的条目名
+  /// v2.0.143：活动日志里库外条目的海报地址（按 itemId 直接拼，不依赖 ImageTags）。
+  /// 绿联等服务器列表接口常不下发 ImageTags，但 /Items/{id}/Images/Primary 会现算，
+  /// 所以库外影片只要 id 还有效就能补一张海报；彻底取不到才由 UI 用占位色块。
+  Map<String, String> _activityPosters = const {};
+  Map<String, String> get activityItemPosters => _activityPosters;
+
+  /// 反查活动日志里、当前库列表中找不到的条目名 + 海报。
   Future<void> _resolveActivityNames() async {
     final items = _items;
     if (_activity == null || items.isEmpty) {
       _activityNames = const {};
+      _activityPosters = const {};
       return;
     }
     final known = {for (final e in items) e.id};
@@ -328,6 +356,7 @@ class AppState extends ChangeNotifier {
         .toList();
     if (missing.isEmpty) {
       _activityNames = const {};
+      _activityPosters = const {};
       return;
     }
     try {
@@ -335,6 +364,12 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       _activityNames = const {};
     }
+    // v2.0.143：按 id 拼海报地址（本地拼接，无额外网络请求）；
+    // 只对确认能从服务器反查到名字的 id 生成，避免为已删除条目留无效 URL。
+    _activityPosters = {
+      for (final id in _activityNames.keys)
+        id: _server!.imageUrl(id, maxWidth: 320),
+    };
   }
 
   Future<void> _loadPlayback() async {
@@ -556,6 +591,7 @@ class AppState extends ChangeNotifier {
     _statsCache = null;
     _scopedStatsCache = null;
     _scopedStatsKey = null;
+    _posterByNameIndex = null;
   }
 
   List<MediaItem> get items => _items;
@@ -900,20 +936,30 @@ class AppState extends ChangeNotifier {
   /// 海报缺失时 UI 显示占位色块。次数降序，相同次数按 itemId 字典序稳定排序。
   /// 返回结构与 [LibraryStats.topMovies] 兼容：`item` / `name` / `count`。
   List<Map<String, dynamic>> topMoviesFromEvents([int maxItems = 12]) {
-    final counts = <String, int>{};
+    // v2.0.144：先剔除库外影片（_items 里找不到对应条目的观看事件），
+    // 它们不占 12 个格子；只在库内条目上聚合次数与时长。
+    // v2.0.143：次数为主、时长做次级排序；角标同时带时长（watchBadge）。
     // v2.0.141：用排除预告片后的事件流（三处海报榜口径一致）。
-    for (final e in countableWatchEvents) {
-      counts[e.itemId] = (counts[e.itemId] ?? 0) + 1;
-    }
-    final byId = {for (final e in scopedItems) e.id: e};
+    final libraryIds = {for (final e in _items) e.id};
+    final inLibrary = countableWatchEvents
+        .where((e) => libraryIds.contains(e.itemId))
+        .toList(growable: false);
+    final stats = aggregateWatchStats(inLibrary, '');
+    final counts = stats.counts;
+    final minutes = stats.minutes;
+    // v2.0.144：用全量 _items 反查（事件已按 scope 过滤，不会再引入跨库条目）；
+    // 若用 scopedItems，库内但当前 scope 外的影片仍会被误标「库外影片」。
+    final byId = {for (final e in _items) e.id: e};
     final names = <String, String>{
-      for (final e in scopedItems) e.id: e.name,
+      for (final e in _items) e.id: e.name,
       ...activityItemNames,
     };
     final ranked = counts.entries.toList()
       ..sort((a, b) {
         final byCount = b.value.compareTo(a.value);
         if (byCount != 0) return byCount;
+        final byMin = (minutes[b.key] ?? 0).compareTo(minutes[a.key] ?? 0);
+        if (byMin != 0) return byMin;
         return a.key.compareTo(b.key);
       });
     final result = <Map<String, dynamic>>[];
@@ -922,6 +968,9 @@ class AppState extends ChangeNotifier {
         'item': byId[e.key], // 可能为 null（库外影片）
         'name': names[e.key] ?? '库外影片',
         'count': e.value,
+        'minutes': minutes[e.key] ?? 0,
+        // v2.0.143：库外影片用按 itemId 反查拼出的海报，海报墙不再空白。
+        'posterUrl': byId[e.key]?.posterUrl ?? _activityPosters[e.key],
       });
     }
     return result;
@@ -2292,6 +2341,7 @@ class AppState extends ChangeNotifier {
       // 混进这一台的日历；未结束的会话退出时也会记到新服务器头上。
       _activity = null;
       _activityNames = const {};
+      _activityPosters = const {};
       _playedHistory = const [];
       _recentPlayedItems = const [];
       _playback = null;

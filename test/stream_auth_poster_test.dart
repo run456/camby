@@ -181,9 +181,11 @@ void main() {
       expect(card.contains('static const int rows = 3;'), isTrue);
       expect(card.contains('static const int maxItems = columns * rows;'), isTrue);
       expect(s.contains('aggregateMonthWatchMinutes(events, prefix)'), isTrue);
-      // v2.0.133：三处海报墙角标统一为观看次数（月报此前为时长）
-      expect(s.contains(r"badge: '${counts[e.itemId] ?? 0} 次',"), isTrue);
-      expect(card.contains("item.badge.isEmpty ? '未记录' : item.badge"), isTrue);
+      // v2.0.143：角标次数叠加时长（watchBadge），仍用完整月事件聚合
+      expect(s.contains('watchBadge(counts[e.itemId] ?? 0, minutesByItem[e.itemId] ?? 0)'), isTrue);
+      expect(s.contains('final totals = aggregateMonthWatchMinutes(events, prefix);'), isTrue);
+      // v2.0.144：角标移到底部片名区，空角标不渲染（不再显示「未记录」）
+      expect(card.contains('if (item.badge.isNotEmpty)'), isTrue);
       expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
       // v2.0.133：海报墙 12 部（4×3）按观看次数降序选（不再是事件顺序前 12）
       expect(s.contains('final counts = <String, int>{};'), isTrue);
@@ -203,9 +205,9 @@ void main() {
     });
 
     test('版本与验证文档同步到 v2.0.102', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
-      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.144+344'), isTrue);
+      expect(src('README.md').contains('v2.0.144 (344)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.144 (344)'), isTrue);
       expect(src('VERIFICATION.md').contains('§112'), isTrue);
     });
   });

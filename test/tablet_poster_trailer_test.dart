@@ -67,8 +67,9 @@ void main() {
       final s = src('lib/app_state.dart');
       expect(s.contains('List<WatchEvent> get countableWatchEvents'), isTrue);
       expect(s.contains('isTrailerEvent(\n              e,'), isTrue);
-      // 偏好影片榜用过滤后的事件流
-      expect(s.contains('for (final e in countableWatchEvents) {'), isTrue);
+      // 偏好影片榜用过滤后的事件流（v2.0.143 经 aggregateWatchStats 聚合）
+      // v2.0.144：先剔除库外影片（inLibrary）再聚合
+      expect(s.contains('aggregateWatchStats(inLibrary,'), isTrue);
       // 日历/概览仍用全量（口径刻意不同）
       expect(s.contains('List<WatchEvent> get watchEvents'), isTrue);
     });
@@ -84,13 +85,14 @@ void main() {
 
     test('年报年度偏好用 countableWatchEvents，概览仍用全量', () {
       final s = src('lib/pages/year_report_page.dart');
-      expect(s.contains('for (final e in widget.state.countableWatchEvents) {'),
+      // v2.0.143：经 aggregateWatchStats 聚合过滤后的事件流
+      expect(s.contains('aggregateWatchStats(inLibrary, yearPrefix)'),
           isTrue);
       expect(s.contains('final cal = WatchCalendar(events);'), isTrue);
     });
   });
 
   test('版本号', () {
-    expect(kClientVersion, '2.0.142');
+    expect(kClientVersion, '2.0.144');
   });
 }

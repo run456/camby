@@ -295,8 +295,8 @@ void main() {
       expect(page.contains('kWatchScopeAll'), isTrue);
       expect(page.contains('_pickWatchScope()'), isTrue);
       expect(page.contains('服务器 + 媒体库双重隔离'), isTrue);
-      // v2.0.133：海报渲染/分享实现抽到公共卡片，三处共用；角标统一为次数
-      expect(page.contains(r"badge: '${counts[e.itemId] ?? 0} 次',"), isTrue);
+      // v2.0.143：海报渲染/分享实现抽到公共卡片；角标次数叠加时长
+      expect(page.contains("badge: watchBadge(counts[e.itemId] ?? 0"), isTrue);
       final card = src('lib/widgets/poster_wall_card.dart');
       expect(card.contains('posterUrlAtWidth(item.posterUrl, 1200)'), isTrue);
       expect(card.contains('FilterQuality.medium'), isTrue);
@@ -311,12 +311,12 @@ void main() {
     });
 
     test('版本与验证文档同步到 v2.0.102', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
-      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.144+344'), isTrue);
+      expect(src('README.md').contains('v2.0.144 (344)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.144 (344)'), isTrue);
       expect(src('VERIFICATION.md').contains('§112'), isTrue);
       expect(
-        src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.142'),
+        src('lib/dlna/dlna_protocol.dart').contains('Camby/2.0.144'),
         isTrue,
       );
     });

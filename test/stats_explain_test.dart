@@ -90,8 +90,10 @@ void main() {
   test('v2.0.137：AppState.topMoviesFromEvents 事件流聚合与年报同源', () {
     final src = File('lib/app_state.dart').readAsStringSync();
     expect(src.contains('List<Map<String, dynamic>> topMoviesFromEvents('), isTrue);
-    expect(src.contains('for (final e in watchEvents)'), isTrue);
-    // 次数降序 + itemId 稳定排序
+    // v2.0.143：改用统一聚合函数（次数+时长），仍基于事件流
+    // v2.0.144：先剔除库外影片（inLibrary）再聚合
+    expect(src.contains('aggregateWatchStats(inLibrary,'), isTrue);
+    // 次数降序 + 时长次级 + itemId 稳定排序
     expect(src.contains('b.value.compareTo(a.value)'), isTrue);
     expect(src.contains('a.key.compareTo(b.key)'), isTrue);
   });

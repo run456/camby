@@ -974,14 +974,13 @@ void main() {
           reason: '顺序遍历 + 就地整行，整行项不再被提到顶部');
       expect(cal.contains('proportionalRow(context, summaryCard, posterCard,'),
           isFalse);
-      // ④ 三处角标统一为观看次数（月报原为时长）
-      expect(card.contains('角标文字由调用方决定（v2.0.133 起三处统一为观看次数）'),
-          isTrue);
-      expect(cal.contains(r"badge: '${counts[e.itemId] ?? 0} 次',"), isTrue);
-      expect(stats.contains("badge: '\${(m['count'] as int?) ?? 0} 次',"), isTrue);
-      expect(yr.contains("badge: '\$count 次',"), isTrue);
-      // ⑤ 口径文案同步：月报角标说明改为次数
-      expect(help.contains('角标看次数：海报右上角显示这部片这个月看了几次'), isTrue);
+      // ④ v2.0.143：三处角标次数叠加时长（watchBadge），口径统一
+      expect(card.contains('角标文字由调用方决定'), isTrue);
+      expect(cal.contains('watchBadge(counts[e.itemId] ?? 0, minutesByItem[e.itemId] ?? 0)'), isTrue);
+      expect(stats.contains("badge: watchBadge("), isTrue);
+      expect(yr.contains('badge: watchBadge(count, minutes)'), isTrue);
+      // ⑤ 口径文案同步：角标说明改为次数+时长
+      expect(help.contains('角标看次数+时长'), isTrue);
     });
 
     test('v2.0.127：统计页「同步记录」按钮 + AppState.syncWatchData', () {
@@ -1004,13 +1003,13 @@ void main() {
     });
 
     test('版本与文档同步到 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.142+342'), isTrue);
-      expect(src('README.md').contains('v2.0.142 (342)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.142 (342)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.144+344'), isTrue);
+      expect(src('README.md').contains('v2.0.144 (344)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.144 (344)'), isTrue);
       expect(src('VERIFICATION.md').contains('§100'), isTrue);
       expect(src('VERIFICATION.md').contains('§109'), isTrue);
       expect(
-        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.142 "),
+        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.144 "),
         isTrue,
       );
     });

@@ -195,52 +195,58 @@ class PosterWallCard extends StatelessWidget {
             fallbackLabel: item.name,
             errorWidget: Container(color: const Color(0xFF243352)),
           ),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2.5),
-              constraints: const BoxConstraints(maxWidth: 66),
-              decoration: BoxDecoration(
-                color: const Color(0xCC06080E),
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: const Color(0x33FFFFFF)),
-              ),
-              child: Text(
-                item.badge.isEmpty ? '未记录' : item.badge,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 9,
-                  height: 1.1,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
+          // v2.0.144：角标移到底部片名区，不再盖住海报画面。
+          // 片名 + 次数/时长都放进底部渐变条，分享图同样清爽。
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             child: Container(
-              padding: const EdgeInsets.fromLTRB(5, 12, 5, 5),
+              padding: const EdgeInsets.fromLTRB(5, 14, 5, 5),
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Color(0xDD06080E)],
+                  colors: [Colors.transparent, Color(0xEE06080E)],
                 ),
               ),
-              child: Text(
-                item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 8.5,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (item.badge.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 4, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC06080E),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: const Color(0x33FFFFFF)),
+                      ),
+                      child: Text(
+                        item.badge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 8,
+                          height: 1.1,
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 3),
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 8.5,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
