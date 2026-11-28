@@ -540,7 +540,7 @@ List<String> buildCacheSegmentArguments({
     // v2.0.112：命令行 `-tls_verify` 在 full/gnutls 变体会直接报未知选项；
     // 跳过自签证书校验改走 URL 查询参数，由下层 TLS 协议读取。
     args
-      ..addAll(['-user_agent', 'Camby/2.0.148'])
+      ..addAll(['-user_agent', 'Camby/2.0.149'])
       ..addAll(['-headers', headers]);
   }
   args

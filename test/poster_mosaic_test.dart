@@ -8,9 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 String src(String rel) => File(rel).readAsStringSync();
 
-PosterWallItem item(String name, {double minutes = 0}) => PosterWallItem(
+PosterWallItem item(String name,
+        {double minutes = 0, String? posterUrl}) => PosterWallItem(
       name: name,
-      posterUrl: null,
+      posterUrl: posterUrl,
       badge: '',
       minutes: minutes,
     );
@@ -100,9 +101,13 @@ void main() {
   });
 
   group('海报墙渲染', () {
-    List<PosterWallItem> twelve() => [
+    List<PosterWallItem> twelve({bool withPoster = false}) => [
           for (var i = 0; i < 12; i++)
-            item('影片$i', minutes: 10 + i * 5),
+            item('影片$i',
+                minutes: 10 + i * 5,
+                // 测试宿主不联网，用一个必然失败的 URL 触发 errorWidget 兜底；
+                // 关键是让主块走到 ImageFiltered + contain 的分支，确认不抛异常。
+                posterUrl: withPoster ? 'https://example.invalid/p$i.jpg' : null),
         ];
 
     Future<void> pumpCard(WidgetTester tester, PosterWallStyle style) async {
@@ -137,6 +142,28 @@ void main() {
       expect(find.text('其余'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('拼贴主块有海报时走 contain + 模糊底衬分支，不裁切不报错',
+        (tester) async {
+      // 覆盖 _leadTile 中 hasPoster=true 的 ImageFiltered + BoxFit.contain 分支。
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: PosterWallCard(
+                title: '海报墙',
+                subtitle: '副标题',
+                items: twelve(withPoster: true),
+                style: PosterWallStyle.mosaic,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('海报墙'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('源码守卫', () {
@@ -151,6 +178,24 @@ void main() {
       expect(card.contains('valueListenable: PosterWallStyleStore.listenable'),
           isTrue);
       expect(card.contains('style: style,'), isTrue);
+    });
+
+    test('v2.0.149：主块海报完整显示（contain + 模糊底衬），不被裁切', () {
+      final card = src('lib/widgets/poster_wall_card.dart');
+      // 主块走独立的 _leadTile，不再用 cell() 的 cover 裁切。
+      expect(card.contains('Widget? lead()'), isTrue);
+      expect(card.contains('_leadTile(posters[0], cols)'), isTrue);
+      // 上层完整海报用 contain；底层同图 cover + 模糊 + 压暗填留白。
+      expect(card.contains('fit: BoxFit.contain,'), isTrue);
+      expect(card.contains('ImageFiltered('), isTrue);
+      expect(card.contains('ui.ImageFilter.blur('), isTrue);
+      expect(card.contains('Color(0x9906080E)'), isTrue);
+      // 其余块仍用 cover（比例接近海报，不裁切）。
+      expect(card.contains('Widget cell(PosterWallItem item'), isTrue);
+      expect(card.contains('_posterTile(item, cols, radius: 2, fontScale: scale)'),
+          isTrue);
+      // 模糊底图用小尺寸解码，避免重现 12 张大图爆内存。
+      expect(card.contains('decodeWidthForColumns(cols) / 2'), isTrue);
     });
 
     test('三处海报墙都传了 minutes 与样式开关', () {

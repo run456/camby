@@ -278,8 +278,11 @@ class PosterWallCard extends StatelessWidget {
     Widget cell(PosterWallItem item, {double scale = 1.0}) =>
         _posterTile(item, cols, radius: 2, fontScale: scale);
 
+    // v2.0.149：主块槽位约 0.33 宽高比，远瘦于竖版海报（约 0.67），
+    // cover 会把海报左右各裁掉约 1/4。主块改用完整海报 + 暗化模糊底衬，
+    // 既展示完整封面又不留空洞；其余块比例接近海报，仍用 cover。
     Widget? lead() =>
-        posters.isNotEmpty ? cell(posters[0], scale: 1.25) : null;
+        posters.isNotEmpty ? _leadTile(posters[0], cols) : null;
     Widget? mid(int i) => i < posters.length ? cell(posters[i]) : null;
     Widget? small(int i) =>
         i < posters.length ? cell(posters[i], scale: 0.85) : null;
@@ -404,62 +407,116 @@ class PosterWallCard extends StatelessWidget {
             fallbackLabel: item.name,
             errorWidget: Container(color: const Color(0xFF243352)),
           ),
-          // v2.0.144：角标移到底部片名区，不再盖住海报画面。
-          // 片名 + 次数/时长都放进底部渐变条，分享图同样清爽。
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(5, 14, 5, 5),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Color(0xEE06080E)],
+          _caption(item, fontScale),
+        ],
+      ),
+    );
+  }
+
+  /// v2.0.149：拼贴主块。槽位约 0.33 宽高比，竖版海报（约 0.67）用 cover
+  /// 会左右大幅裁切。这里改为：
+  ///  ① 底层同图 cover + 高斯模糊 + 压暗，填满瘦长槽位；
+  ///  ② 上层同图 contain，完整展示海报本体（左右留白透出模糊底衬）；
+  ///  ③ 底部片名/角标条（与其它块同款）。
+  /// 只多解码一张小尺寸模糊底图（memWidth 减半、不保留磁盘原图），
+  /// 且只有主块 1 张，不会重现 v2.0.142 那种 12 张大图爆内存的问题。
+  Widget _leadTile(PosterWallItem item, int cols) {
+    final url = posterUrlAtWidth(item.posterUrl, 1200);
+    final hasPoster = item.posterUrl != null && item.posterUrl!.isNotEmpty;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(2),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // ① 模糊底衬：同图 cover 填满 + 压暗，让 contain 的留白不空洞。
+          if (hasPoster)
+            ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: CachedImage(
+                url: url,
+                memWidth: (decodeWidthForColumns(cols) / 2).round(),
+                fullResDiskCache: false,
+                filterQuality: FilterQuality.low,
+                errorWidget: const SizedBox.shrink(),
+              ),
+            )
+          else
+            Container(color: const Color(0xFF243352)),
+          // 压暗遮罩，保证上层海报与底部文字的对比度。
+          const DecoratedBox(
+            decoration: BoxDecoration(color: Color(0x9906080E)),
+          ),
+          // ② 完整海报本体：contain 不裁切。
+          CachedImage(
+            url: url,
+            memWidth: decodeWidthForColumns(cols),
+            fullResDiskCache: true,
+            filterQuality: FilterQuality.medium,
+            fit: BoxFit.contain,
+            fallbackLabel: item.name,
+            errorWidget: const SizedBox.shrink(),
+          ),
+          // ③ 底部片名/角标（主块字体更大）。
+          _caption(item, 1.25),
+        ],
+      ),
+    );
+  }
+
+  /// v2.0.144：角标移到底部片名区，不再盖住海报画面。
+  /// 底部渐变片名条 + 次数/时长角标；三处海报墙同款，分享图同样清爽。
+  Widget _caption(PosterWallItem item, double fontScale) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(5, 14, 5, 5),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.transparent, Color(0xEE06080E)],
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (item.badge.isNotEmpty)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: const Color(0xCC06080E),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: const Color(0x33FFFFFF)),
+                ),
+                child: Text(
+                  item.badge,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 8 * fontScale,
+                    height: 1.1,
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (item.badge.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 4, vertical: 1.5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xCC06080E),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: const Color(0x33FFFFFF)),
-                      ),
-                      child: Text(
-                        item.badge,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 8 * fontScale,
-                          height: 1.1,
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 3),
-                  Text(
-                    item.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 8.5 * fontScale,
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
+            const SizedBox(height: 3),
+            Text(
+              item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 8.5 * fontScale,
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

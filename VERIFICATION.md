@@ -4943,3 +4943,21 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 新增 `test/poster_mosaic_test.dart`（15 用例：主块选取/排序/开关持久化/两种样式渲染/源码守卫），全量 `flutter test --concurrency=1`：**1044/1044 通过**（较 v2.0.147 的 1029 多 15 个）。三处页面 UI 改动不在 golden 覆盖范围内，无需重录。
 - Release arm64 构建成功；aapt 校验 `versionCode=348 / versionName=2.0.148`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
 - APK 产物：`/workspace/release/camby-2.0.148-release-arm64.apk`（66 MB，sha256 `647b28d5c74598209389642c8f04e88099d55668b21b3e12b8772d1d4bac1b73`）。
+
+## §159 v2.0.149（拼贴版主块海报完整显示 · 不再裁切）
+
+**用户反馈**：拼贴版最大的那张封面（主块）被裁切，要求封面完整显示。截图确认为 JUR-864 那张只剩中间一条。
+
+**根因**：6×4 拼贴整体 `AspectRatio(1.0)`，主块占 2 列 × 4 行 → 槽位宽高比约 0.33；竖版海报约 0.67。用 `BoxFit.cover` 填满瘦长槽位时，海报左右各被裁掉约 1/4。中块 ②③（2×2）与右下小块（1×1）槽位比例恰为 ≈0.67，与海报一致，故只有主块出现明显裁切。
+
+**修复**：
+- `_posterTile` 抽出底部渐变片名条为 `_caption(item, fontScale)`（v2.0.144 的角标位置语义与源码守卫标记一并保留），主块改走独立 `_leadTile`：底层同图 `cover` + `ui.ImageFilter.blur(16)` + `Color(0x9906080E)` 压暗填满瘦长槽位；上层同图 `BoxFit.contain` 完整展示海报；底部沿用同款片名/角标（字体 1.25 倍）。
+- 模糊底图 memWidth 减半、`fullResDiskCache=false`，且仅主块 1 张，避免重现 v2.0.142 的 12 张大图爆内存问题。
+- 主块按时长选取、排序、三处共用开关、分享图、统计口径全部不变。
+
+**验证**：
+- `flutter analyze`：**0 error**（存量 info 不变）。
+- `poster_mosaic_test.dart` 增 2 用例：`posterUrl` 非空覆盖 `_leadTile` 的 `ImageFiltered + contain` 分支渲染不抛异常；源码守卫确认主块用 contain+模糊底衬、其余块仍 cover、模糊底图半宽解码。全量 `flutter test --concurrency=1`：**1046/1046 通过**（较 v2.0.148 的 1044 多 2 个）。
+- 期间 `stats_duration_poster_test.dart` 的 v2.0.144 角标守卫因重构删掉注释标记而失败，已把标记补回 `_caption` 文档注释；`online_subtitle_test.dart` GBK 初始化竞态仍为历史偶发（单文件单跑 18/18 通过，最终全量重跑通过）。
+- Release arm64 构建成功；aapt 校验 `versionCode=349 / versionName=2.0.149`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
+- APK 产物：`/workspace/release/camby-2.0.149-release-arm64.apk`（66 MB，sha256 `73998b4d95585e1ded7e5f776d7d62612ddd43ace93333e685f52b36b9fd632b`）。
