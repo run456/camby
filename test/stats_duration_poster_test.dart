@@ -80,9 +80,12 @@ void main() {
     test('watchEvents 逐层兜底：库内海报 → itemId反查 → 片名反查', () {
       final s = src('lib/app_state.dart');
       expect(s.contains('String? posterFor(WatchEvent e)'), isTrue);
-      expect(s.contains('byId[e.itemId]?.posterUrl ??'), isTrue);
+      expect(s.contains('byId[e.itemId]?.posterUrl'), isTrue);
       // v2.0.144：片名归一化兜底（库里有封面但 id 对不上）
       expect(s.contains('posterByName[normalizeWatchName(nm)]'), isTrue);
+      // v2.0.146：番号兜底 + 按 id 现拼 URL 退到最末
+      expect(s.contains('posterByCode[code]'), isTrue);
+      expect(s.contains('return _activityPosters[e.itemId];'), isTrue);
       expect(s.contains('posterUrl: posterFor(e)'), isTrue);
     });
 
@@ -165,8 +168,8 @@ void main() {
   });
 
   group('版本号', () {
-    test('升到 2.0.145 (345)', () {
-      expect(kClientVersion, '2.0.145');
+    test('升到 2.0.146 (346)', () {
+      expect(kClientVersion, '2.0.146');
     });
   });
 }

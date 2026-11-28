@@ -4887,3 +4887,22 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - `flutter analyze`：**0 error / 0 warning**（264 条均为存量 info 级 deprecated/unnecessary 提示）。
 - Release arm64 构建成功；aapt 校验 `versionCode=345 / versionName=2.0.145`。
 - APK 产物：`/workspace/release/camby-2.0.145-release-arm64.apk`（66 MB，sha256 `da30c9971ac4bd0db20f7140c6a016dc2abd42f995c175b7467452ba9e09c4a2`）。
+
+## §156 v2.0.146（统计封面「番号兜底」· 同番号不同 id/标题也能补到海报）
+
+**用户反馈**：影片库里明明有封面（IPZ-919 / IPZ-835），统计信息却不显示，只有灰色占位块；「我看的是同一番号」为什么还对不上。
+
+**根因**：番号是文件名/标题里的业务标识，Emby 内部只认 `itemId`（GUID），两套独立体系。统计事件来自服务器活动日志（`emby_client.dart:3513` 构造，`name:''`），只有播放时的 `itemId`；海报靠 `AppState.posterFor()`（原四层）：事件自带 → 按 id 查库 → 按 id 现拼 URL → 按归一化片名（`normalizeWatchName` 只去空格转小写）查库。同一番号因**重复导入 / 媒体库重建换新 id / 多版本 MediaSource** 会产生两条记录：活动日志记 A 的 id，媒体库列表是 B 的 id（有封面），服务器反查 A 只给回不同后缀的标题（「調教され」vs「観…」）。id 对不上、整串片名归一化后也不等 → 四层全断；而第 3 层按老 id 现拼的 URL 常是 404，正是用户看到的灰占位。
+
+**修复**：
+- `watch_history.dart` 新增公共纯函数 `extractWatchCode(name)`（正则同 `OnlineSubtitle.extractCode`，大小写不敏感、统一输出大写，自包含避免循环依赖）与 `buildPosterByCodeIndex(items)`（番号 → 库内海报，同番号保留先出现、跳过无海报/无番号）。
+- `app_state.dart` 新增 `_posterByCodeIndex` 字段，`_invalidateDerived()` 中失效；`posterFor` 兜底链**重排**：① 事件自带 / 库内 id 直连 → ② 库内片名归一化 → 库内番号匹配 → ③ 按 id 现拼 URL（移到最末）。老 id 的 404 URL 不再抢在库内真实海报前面返回。
+- 番号是最后一层兜底，前面任一层命中即返回，不覆盖已能显示的封面；统计次数 / 时长 / 剔除库外口径不变。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- 新增 `test/code_poster_fallback_test.dart`：番号提取（连字符/无连字符/大小写/中段/无番号不误伤）、番号索引（跳过无海报、同番号保留首个）、兜底顺序源码守卫（现拼 URL 必须在番号之后）、换库失效、端到端（同番号不同标题补封面 / 无番号不误配）。
+- 更新 `stats_duration_poster_test.dart` 兜底链守卫（适配新结构 + 番号层断言）。
+- 全量 `flutter test --concurrency=1`：**1017/1017 通过**（较 v2.0.145 的 1009 多 8 个番号用例）。
+- Release arm64 构建成功；aapt 校验 `versionCode=346 / versionName=2.0.146`。
+- APK 产物：`/workspace/release/camby-2.0.146-release-arm64.apk`，sha256 `143a897a939331e0f833522db78948617fa5c27eb0a25b1e5ef8047cf5f5f739`（66 MB）。

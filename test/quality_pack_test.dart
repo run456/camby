@@ -269,7 +269,7 @@ void main() {
 
   group('版本', () {
     test('pubspec 版本号为 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.145+345'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.146+346'), isTrue);
     });
   });
 }

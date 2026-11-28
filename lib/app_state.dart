@@ -62,6 +62,8 @@ class AppState extends ChangeNotifier {
   String? _scopedStatsKey;
   /// v2.0.144：归一化片名 → 库内海报，观看事件补封面兜底（id 对不上时用）。
   Map<String, String>? _posterByNameIndex;
+  /// v2.0.146：番号 → 库内海报，片名兜底也失败时的最后一层（标题后缀不同时用）。
+  Map<String, String>? _posterByCodeIndex;
   PlaybackReport? _playback;
   ActivitySummary? _activity;
   List<MediaItem> _recentPlayedItems = const [];
@@ -139,15 +141,31 @@ class AppState extends ChangeNotifier {
     final posterByName = _posterByNameIndex ??= buildPosterByNameIndex(
       _items.map((e) => (name: e.name, posterUrl: e.posterUrl)),
     );
+    // v2.0.146：番号索引 —— 活动日志 id 与库 id 对不上、片名后缀又不同时，
+    // 番号（同一部片两边都稳定）是最后一层可靠匹配键。
+    final posterByCode = _posterByCodeIndex ??= buildPosterByCodeIndex(
+      _items.map((e) => (name: e.name, posterUrl: e.posterUrl)),
+    );
     String? posterFor(WatchEvent e) {
-      final direct = e.posterUrl ??
-          byId[e.itemId]?.posterUrl ??
-          _activityPosters[e.itemId];
+      // ① 事件自带 / 库内 id 直连 —— 最可靠，优先。
+      final direct = e.posterUrl ?? byId[e.itemId]?.posterUrl;
       if (direct != null && direct.isNotEmpty) return direct;
-      // 名字可能是活动日志反查来的，用归一化片名找库内海报。
+      // ② v2.0.146：库内真实海报优先于「按 id 现拼的 URL」。活动日志的
+      //    老 id 常拼出 404 URL（截图里的灰占位就是它），先用片名/番号
+      //    把库内确认存在的海报捞出来，捞不到才退回 ③ 现拼 URL。
       final nm = e.name.isNotEmpty ? e.name : names[e.itemId];
-      if (nm == null || nm.isEmpty) return null;
-      return posterByName[normalizeWatchName(nm)];
+      if (nm != null && nm.isNotEmpty) {
+        final byName = posterByName[normalizeWatchName(nm)];
+        if (byName != null) return byName;
+        // 片名后缀不同（如「IPZ-919 調教され」vs「IPZ-919 観…」）→ 按番号补。
+        final code = extractWatchCode(nm);
+        if (code.isNotEmpty) {
+          final byCode = posterByCode[code];
+          if (byCode != null) return byCode;
+        }
+      }
+      // ③ 库外条目：按活动日志 id 现拼图片 URL（绿联等服务器能现算）。
+      return _activityPosters[e.itemId];
     }
 
     // ① 服务器活动日志明细：跨端同一份，优先。
@@ -592,6 +610,7 @@ class AppState extends ChangeNotifier {
     _scopedStatsCache = null;
     _scopedStatsKey = null;
     _posterByNameIndex = null;
+    _posterByCodeIndex = null;
   }
 
   List<MediaItem> get items => _items;

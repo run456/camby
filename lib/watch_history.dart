@@ -120,6 +120,31 @@ Map<String, String> buildPosterByNameIndex(Iterable<({String name, String? poste
   return out;
 }
 
+/// v2.0.146：提取番号（2–5 个字母 + 可选连字符 + 2–5 位数字 → `ABCD-123`）。
+/// 与在线字幕模块 `OnlineSubtitle.extractCode` 同语义，但大小写不敏感且统一
+/// 输出大写 —— 跨端匹配时两边标题的大小写可能不一致。刻意自包含在此文件
+/// （本文件不 import 其它模块，避免循环依赖）。番号在「活动日志条目」与
+/// 「媒体库条目」两边都稳定，是标题后缀不同时唯一可靠的匹配键。
+String extractWatchCode(String name) {
+  final m = RegExp(r'\b([A-Z]{2,5})-?([0-9]{2,5})\b', caseSensitive: false)
+      .firstMatch(name);
+  if (m == null) return '';
+  return '${m.group(1)!.toUpperCase()}-${m.group(2)}';
+}
+
+/// v2.0.146：按番号建立「番号 → 海报地址」索引，片名兜底失败后的最后一层。
+/// 只收录能提取到番号且有海报的条目；同番号多条保留先出现的一条。
+Map<String, String> buildPosterByCodeIndex(Iterable<({String name, String? posterUrl})> items) {
+  final out = <String, String>{};
+  for (final it in items) {
+    if (it.posterUrl == null || it.posterUrl!.isEmpty) continue;
+    final code = extractWatchCode(it.name);
+    if (code.isEmpty) continue;
+    out.putIfAbsent(code, () => it.posterUrl!);
+  }
+  return out;
+}
+
 /// 单日明细里「同一部片合并后」的一条展示项（v2.0.121）。
 ///
 /// [event] 是合并后的代表事件（时长已累加、进度取最大）；

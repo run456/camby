@@ -182,13 +182,13 @@ void main() {
   group('v2.0.118 源码守卫', () {
     test('版本与依赖锁定为 LGPL full 变体（含 gnutls 支持 https）', () {
       final pubspec = src('pubspec.yaml');
-      expect(pubspec.contains('version: 2.0.145+345'), isTrue);
+      expect(pubspec.contains('version: 2.0.146+346'), isTrue);
       expect(pubspec.contains('ffmpeg_kit_flutter_new_full: 2.5.8'), isTrue);
       expect(pubspec.contains('ffmpeg_kit_flutter_new_video:'), isFalse,
           reason: 'video 变体 --disable-openssl，https 取流会失败');
       expect(pubspec.contains('ffmpeg_kit_flutter_new:'), isFalse,
           reason: '默认 full-gpl 包不能进主项目');
-      expect(kClientVersion, '2.0.145');
+      expect(kClientVersion, '2.0.146');
     });
 
     test('v2.0.109 修复：临时目录用 App 私有 cache，不再用 systemTemp', () {
@@ -268,7 +268,7 @@ void main() {
       expect(core.contains('_safeCommand(args)'), isTrue);
       expect(core.contains("..add('***')"), isTrue,
           reason: '-headers 值必须脱敏，不能把 token 写进日志');
-      expect(core.contains("'Camby/2.0.145'"), isTrue);
+      expect(core.contains("'Camby/2.0.146'"), isTrue);
 
       final sheet = src('lib/widgets/gif_sheet.dart');
       expect(sheet.contains('复制错误详情'), isTrue);
