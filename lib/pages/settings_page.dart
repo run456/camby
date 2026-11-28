@@ -1,14 +1,20 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_state.dart';
 import '../lara/lara_client.dart';
 import '../layout.dart';
 import '../routes.dart';
+import '../storage/public_downloads.dart';
 import '../pages/diagnostics_dump_page.dart';
 import '../widgets/liquid_press.dart';
 import '../theme_controller.dart';
@@ -140,6 +146,68 @@ class _SettingsPageState extends State<SettingsPage> {
     _toast('统计数据已复制到剪贴板');
   }
 
+  /// v2.0.147：导出本机数据备份（观看/次数/偏好，不含服务器密码），
+  /// 写文件到公共 Download 并弹系统分享面板。
+  Future<void> _exportBackupFile() async {
+    try {
+      final payload = await widget.state.exportBackup();
+      final content = jsonEncode(payload.toJson());
+      final tmp = await getTemporaryDirectory();
+      final cacheDir = Directory('${tmp.path}${Platform.pathSeparator}camby_backup');
+      if (!cacheDir.existsSync()) await cacheDir.create(recursive: true);
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final cachePath =
+          '${cacheDir.path}${Platform.pathSeparator}backup_$stamp.json';
+      await File(cachePath).writeAsString(content, encoding: utf8, flush: true);
+
+      final name = 'camby-backup-$stamp.json';
+      final saved = await saveToPublicDownloads(
+        cacheFilePath: cachePath,
+        displayName: name,
+        mimeType: 'application/json',
+        relativeSubDir: 'Camby/Backup',
+      );
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(cachePath, mimeType: 'application/json', name: name)],
+          subject: 'Camby 数据备份 $name',
+          text: 'Camby 观看与偏好数据备份（不含服务器密码）'
+              '${saved.ok ? ' · 已存至 ${saved.displayPath}' : ''}',
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _toast('导出失败：$e');
+    }
+  }
+
+  /// v2.0.147：从 .json 文件导入备份，合并去重后还原。
+  Future<void> _importBackupFile() async {
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (picked.isEmpty) return;
+      final path = picked.single.path;
+      if (path == null || path.isEmpty) {
+        if (!mounted) return;
+        _toast('无法读取该文件');
+        return;
+      }
+      final text = await File(path).readAsString();
+      final added = await widget.state.importBackup(text);
+      if (!mounted) return;
+      _toast('导入成功，新增 $added 条观看记录');
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      _toast('备份文件无效：${e.message}');
+    } catch (e) {
+      if (!mounted) return;
+      _toast('导入失败：$e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_s.isEmpty) {
@@ -245,6 +313,17 @@ class _SettingsPageState extends State<SettingsPage> {
             title: '导出统计数据',
             desc: 'JSON · 复制到剪贴板',
             trailing: _Value('导出', onTap: _exportStats),
+          ),
+          // v2.0.147：备份只含观看/次数/偏好，不含服务器地址与密码
+          _RowItem(
+            title: '备份数据',
+            desc: '观看记录 · 次数 · 设置 · 字幕样式（不含服务器密码）',
+            trailing: _Value('备份', onTap: _exportBackupFile),
+          ),
+          _RowItem(
+            title: '恢复数据',
+            desc: '选 .json 备份 · 与本机合并去重，不覆盖服务器',
+            trailing: _Value('导入', onTap: _importBackupFile),
             last: true,
           ),
         ],

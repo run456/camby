@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'emby_client.dart';
 import 'models.dart';
 import 'player/native_ssl.dart';
+import 'storage/data_backup.dart';
 import 'ugreen_resource.dart';
 import 'watch_history.dart';
 import 'widgets/haptics.dart';
@@ -276,6 +277,102 @@ class AppState extends ChangeNotifier {
       );
       await prefs.setBool('watch_backfill_done', _watchBackfillDone);
     } catch (_) {}
+  }
+
+  // ---------------- 数据备份 / 迁移（v2.0.147） ----------------
+
+  /// 备份范围常量：只备份这些前缀的偏好键（观看/播放器/字幕/界面），
+  /// 刻意不含 `servers_json`/`emby_*`/`active_server`——服务器地址与密码不落盘。
+  static const _backupKeyPrefixes = ['set_', 'camby_sub_'];
+  static const _backupExactKeys = [
+    'watch_events_json',
+    'watch_backfill_done',
+    'watch_scope_view',
+    'play_count_json',
+    'home_reco_at',
+    'home_reco_seed',
+    'home_reco_recent',
+  ];
+
+  /// 导出备份载荷：从 SharedPreferences 汇总观看事件 / 次数 / 偏好。
+  Future<BackupPayload> exportBackup() async {
+    final prefs = await SharedPreferences.getInstance();
+    final settings = <String, dynamic>{};
+    for (final key in prefs.getKeys()) {
+      final keep = _backupKeyPrefixes.any((p) => key.startsWith(p)) ||
+          _backupExactKeys.contains(key);
+      if (!keep) continue;
+      final v = prefs.get(key);
+      if (v is String || v is num || v is bool) settings[key] = v;
+    }
+    return BackupPayload(
+      watchEvents: List<WatchEvent>.of(_watchEvents),
+      watchBackfillDone: _watchBackfillDone,
+      watchScopeView: prefs.getString('watch_scope_view'),
+      playCount: Map<String, int>.of(_playCount),
+      settings: settings,
+      savedAt: DateTime.now().toIso8601String(),
+    );
+  }
+
+  /// 导入备份：合并去重后写回 SharedPreferences 与内存状态。
+  /// 返回新增的观看事件条数；格式错误抛 [FormatException] 由 UI 兜底。
+  Future<int> importBackup(String text) async {
+    final backup = BackupPayload.fromJson(text);
+    final prefs = await SharedPreferences.getInstance();
+    final localSettings = <String, dynamic>{};
+    for (final key in prefs.getKeys()) {
+      final v = prefs.get(key);
+      if (v is String || v is num || v is bool) localSettings[key] = v;
+    }
+    final result = mergeBackup(
+      localEvents: _watchEvents,
+      localPlayCount: _playCount,
+      localSettings: localSettings,
+      backup: backup,
+      localBackfillDone: _watchBackfillDone,
+      localWatchScopeView: prefs.getString('watch_scope_view'),
+    );
+    // 写回偏好（含 set_* / camby_sub_*）—— 按类型还原。
+    // 跳过 watch_events_json / play_count_json / watch_scope_view：
+    // 它们下面单独写回，避免把整个大 JSON 当普通偏好重复一遍。
+    const skipWriteBack = {
+      'watch_events_json',
+      'play_count_json',
+      'watch_scope_view',
+      'watch_backfill_done',
+    };
+    for (final entry in result.settings.entries) {
+      if (skipWriteBack.contains(entry.key)) continue;
+      final v = entry.value;
+      if (v is String) {
+        await prefs.setString(entry.key, v);
+      } else if (v is bool) {
+        await prefs.setBool(entry.key, v);
+      } else if (v is int) {
+        await prefs.setInt(entry.key, v);
+      } else if (v is num) {
+        await prefs.setDouble(entry.key, v.toDouble());
+      }
+    }
+    await prefs.setString(
+      'watch_events_json',
+      jsonEncode(result.watchEvents.map((e) => e.toJson()).toList()),
+    );
+    await prefs.setBool('watch_backfill_done', result.watchBackfillDone);
+    await prefs.setString('play_count_json', jsonEncode(result.playCount));
+    if (result.watchScopeView != null) {
+      await prefs.setString('watch_scope_view', result.watchScopeView!);
+    }
+    // 刷新内存
+    _watchEvents = result.watchEvents;
+    _watchBackfillDone = result.watchBackfillDone;
+    _playCount
+      ..clear()
+      ..addAll(result.playCount);
+    _invalidateDerived();
+    notifyListeners();
+    return result.addedCount;
   }
 
   /// v2.0.99：升级前所有服务器的事件共用一份 JSON、没有归属字段。

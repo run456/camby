@@ -10,6 +10,17 @@ import 'player/playback_plan.dart';
 import 'ugreen_resource.dart';
 import 'watch_history.dart';
 
+/// v2.0.147：把列表按固定大小切成若干批，保持原顺序。
+/// 用于 `/Items?Ids=` 这类有单次数量上限的接口（Emby 约 50）。
+List<List<T>> chunkIds<T>(List<T> items, int size) {
+  if (size <= 0 || items.isEmpty) return const [];
+  final out = <List<T>>[];
+  for (var i = 0; i < items.length; i += size) {
+    out.add(items.sublist(i, (i + size).clamp(0, items.length)));
+  }
+  return out;
+}
+
 /// Emby REST API 客户端
 /// 文档：https://<host>:<port>/emby/<endpoint>?api_key=<key>
 ///
@@ -3258,32 +3269,37 @@ class EmbyServer {
   /// 多半已被删除或不在 APP 拉取的库范围内，原来直接把 Id 当名字显示。
   Future<Map<String, String>> itemNamesByIds(List<String> ids) async {
     if (_token == null || _userId == null || ids.isEmpty) return const {};
-    try {
-      final json = await _getJson(
-        '$baseUrl/Users/$_userId/Items',
-        query: {
-          'Ids': ids.take(50).join(','),
-          'Fields': 'Name',
-          'Limit': '${ids.length.clamp(1, 50)}',
-        },
-      );
-      final out = <String, String>{};
-      final rawItems = (json as Map)['Items'];
-      if (rawItems is List) {
-        for (final it in rawItems) {
-          if (it is Map) {
-            final id = it['Id']?.toString();
-            final nm = it['Name']?.toString();
-            if (id != null && id.isNotEmpty && nm != null && nm.isNotEmpty) {
-              out[id] = nm;
+    // v2.0.147：服务端 `/Items?Ids=` 单次上限约 50，原来 take(50) 会让
+    // 活动日志里第 51 个之后的不同影片补不到片名（进而补不到海报）。
+    // 分批查询再合并，覆盖活动日志上限 800 条的全部条目。
+    final out = <String, String>{};
+    for (final batch in chunkIds(ids, 50)) {
+      try {
+        final json = await _getJson(
+          '$baseUrl/Users/$_userId/Items',
+          query: {
+            'Ids': batch.join(','),
+            'Fields': 'Name',
+            'Limit': '${batch.length}',
+          },
+        );
+        final rawItems = (json as Map)['Items'];
+        if (rawItems is List) {
+          for (final it in rawItems) {
+            if (it is Map) {
+              final id = it['Id']?.toString();
+              final nm = it['Name']?.toString();
+              if (id != null && id.isNotEmpty && nm != null && nm.isNotEmpty) {
+                out[id] = nm;
+              }
             }
           }
         }
+      } catch (_) {
+        // 单批失败不影响其它批，保持已有的结果（静默降级）
       }
-      return out;
-    } catch (_) {
-      return const {};
     }
+    return out;
   }
 
   /// 播放报告（需 Playback Reporting 插件）

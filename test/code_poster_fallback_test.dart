@@ -2,7 +2,6 @@
 // 标题后缀不同时，仍能按番号补到库内海报。
 import 'dart:io';
 
-import 'package:camby/models.dart';
 import 'package:camby/watch_history.dart';
 import 'package:flutter_test/flutter_test.dart';
 

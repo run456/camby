@@ -4906,3 +4906,23 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 全量 `flutter test --concurrency=1`：**1017/1017 通过**（较 v2.0.145 的 1009 多 8 个番号用例）。
 - Release arm64 构建成功；aapt 校验 `versionCode=346 / versionName=2.0.146`。
 - APK 产物：`/workspace/release/camby-2.0.146-release-arm64.apk`，sha256 `143a897a939331e0f833522db78948617fa5c27eb0a25b1e5ef8047cf5f5f739`（66 MB）。
+
+## §157 v2.0.147（活动日志补名分批 · 数据备份/迁移）
+
+**用户诉求**：第一梯队「活动日志补名只取前 50 个 id」修复（性能开关不做）；第二梯队「数据备份/迁移」（PiP、跳片头不做）。方案经确认：备份仅含观看与偏好数据（不含服务器地址密码）、存文件分享、合并去重。
+
+**修复 ① 补名分批**：
+- `emby_client.dart` 新增 `chunkIds<T>(items, size)` 纯函数；`itemNamesByIds` 从 `ids.take(50)` 改为 `for (batch in chunkIds(ids,50))` 分批查询合并，去掉单次截断。单批异常静默跳过、其它批继续。覆盖活动日志上限 800 条的全部不同影片。
+
+**修复 ② 数据备份/迁移**：
+- 新增 `lib/storage/data_backup.dart`：`BackupPayload`（v1 格式，app=camby 校验、版本兼容校验）、`backupEventKey`（片+日+起播时刻）、`mergeBackup`（观看事件去重取大、次数取 max、设置备份覆盖、回填标记/统计范围备份优先）。
+- `app_state.dart` 新增 `exportBackup()`（读 SharedPreferences 汇总，仅 `set_*`/`camby_sub_*` 前缀 + 白名单 key，排除 servers/emby/active_server）、`importBackup(text)`（合并后写回 pref 与内存、notifyListeners）。
+- `settings_page.dart` 新增「备份数据/恢复数据」两行：导出写公共 Download 并 `SharePlus` 分享；导入 `FilePicker.pickFiles`（13.x 静态 API）选 .json 读文本导入。异常/格式错误 toast 兜底。
+- 依赖 `file_picker ^13.4.1`（10.x 与 wakelock_plus 的 win32 依赖冲突，升到 13.x 解决）。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**。
+- 新增测试：`batch_item_names_test.dart`（4 用例）、`data_backup_test.dart`（6 用例）、`data_backup_integration_test.dart`（3 用例，mock SharedPreferences 验证导出不含密码、导入写回、非法格式不改动）。
+- 全量 `flutter test --concurrency=1`：**1029/1029 通过**（较 v2.0.146 的 1017 多 12 个）。设置页新增两行导致浅色「我的」golden 预期内变化，已按惯例 `--update-goldens` 重录。
+- Release arm64 构建成功；aapt 校验 `versionCode=347 / versionName=2.0.147`。
+- APK 产物：`/workspace/release/camby-2.0.147-release-arm64.apk`，sha256 `9662ae5c797db0d0d693bde353bd3acd6d511f928a0b9652ace24ffca905032f`（66 MB）。
