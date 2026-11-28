@@ -22,7 +22,7 @@ void main() {
     AppState.disablePersistence = true;
   });
 
-  group('共享等宽双列行组件', () {
+  group('共享等宽行组件', () {
     testWidgets('equalHeightRow = IntrinsicHeight + Row(stretch) + 两 Expanded',
         (tester) async {
       expect(kTabletColumnGap, 14.0);
@@ -48,10 +48,37 @@ void main() {
       expect(r.children[1], isA<SizedBox>());
       expect(r.children[2], isA<Expanded>());
     });
+
+    // v2.0.151：三列等高行——IntrinsicHeight + Row(stretch) + 三 Expanded
+    testWidgets('tripleColumnRow = IntrinsicHeight + Row(stretch) + 三 Expanded',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => tripleColumnRow(
+              ctx,
+              const Text('A'),
+              const Text('B'),
+              const Text('C'),
+            ),
+          ),
+        ),
+      ));
+
+      expect(find.byType(IntrinsicHeight), findsOneWidget);
+      final r = tester.widget<Row>(find.byType(Row));
+      expect(r.crossAxisAlignment, CrossAxisAlignment.stretch);
+      expect(r.children.length, 5);
+      expect(r.children[0], isA<Expanded>());
+      expect(r.children[1], isA<SizedBox>());
+      expect(r.children[2], isA<Expanded>());
+      expect(r.children[3], isA<SizedBox>());
+      expect(r.children[4], isA<Expanded>());
+    });
   });
 
   group('源码守卫', () {
-    test('stats_page：v2.0.130 自然高度比例行 + 概览整行 + 限宽居中，懒构造保留', () {
+    test('stats_page：v2.0.151 三列等高行 + 概览整行 + 限宽居中，懒构造保留', () {
       final s = File('lib/pages/stats_page.dart').readAsStringSync();
       // 守卫要求保留的懒构造骨架
       expect(s.contains('final cells = <_StatCell>['), isTrue);
@@ -59,11 +86,12 @@ void main() {
       expect(s.contains('List<WidgetBuilder> _tabletColumns('), isTrue);
       expect(s.contains('if (c.spacer) continue'), isTrue);
       expect(s.contains('if (w is SizedBox) continue'), isFalse);
-      // v2.0.130 新布局：比例行（自然高度，不强制拉伸）+ 概览整行单卡 + 限宽
+      // v2.0.151 三列等高：三个一组打包成行 + 概览整行单卡 + 限宽
       expect(
-        s.contains('proportionalRow(context, left(context), right?.call(context))'),
+        s.contains('tripleColumnRow(\n          context,\n          a(context),\n          b?.call(context),\n          c?.call(context),\n        )'),
         isTrue,
       );
+      expect(s.contains('proportionalRow(context, left(context)'), isFalse);
       expect(s.contains('equalHeightRow(context, left(context)'), isFalse);
       expect(s.contains('isCard: wide ? false : true'), isTrue,
           reason: '平板概览整行单卡，独占一行不与别的卡并排');
@@ -74,10 +102,10 @@ void main() {
       expect(s.contains('kFloatingNavInset'), isTrue);
     });
 
-    test('watch_calendar_page：v2.0.133 日历7:5 + 概览/海报墙整行 + 筛选栏通栏', () {
+    test('watch_calendar_page：v2.0.151 三列等高 + 海报墙整行 + 筛选栏通栏', () {
       final s = File('lib/pages/watch_calendar_page.dart').readAsStringSync();
       expect(
-        s.contains('proportionalRow(context, calendarCard, dayCard,\n            leftFlex: 7, rightFlex: 5)'),
+        s.contains('tripleColumnRow(context, calendarCard, dayCard, summaryCard)'),
         isTrue,
       );
       // v2.0.133：概览与海报墙不再 6:6 配对，各自独占整行（消除概览下方留白）
@@ -118,11 +146,11 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 150));
       }
-      // v2.0.133：默认落观影日历——日历+当日 1 行等高；概览与海报墙改为整行。
+      // v2.0.151：默认落观影日历——日历/当日/概览三列 1 行等高；海报墙整行。
       expect(find.byType(IntrinsicHeight), findsNWidgets(1));
       expect(tester.takeException(), isNull);
 
-      // 切到数据洞察：概览两张半幅卡 + 其余卡片两两成行。
+      // 切到数据洞察：概览整行 + 其余信息卡三个一组成行。
       await tester.tap(find.text('数据洞察'));
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 150));

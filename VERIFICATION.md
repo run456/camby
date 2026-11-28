@@ -4977,3 +4977,21 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 全量 `flutter test --concurrency=1`：**1042/1042 通过**（较 v2.0.149 的 1046 少 4 个，因拼贴版 17 用例改为网格切换 13 用例）。三处页面 UI 改动不在 golden 覆盖范围内，无需重录。
 - Release arm64 构建成功；aapt 校验 `versionCode=350 / versionName=2.0.150`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
 - APK 产物：`/workspace/release/camby-2.0.150-release-arm64.apk`（66 MB，sha256 `f4066518e7afaa6235b5db80b0149cc399dca3d95972a633e783865fbac9ba20`）。
+
+## §161 v2.0.151（平板数据页改为三列等高布局 · 一屏三块信息）
+
+**用户反馈**：平板数据页布局不符合平板特点；双列一屏只有两个卡太浪费；三个卡在一起时每个高度要固定一致。确认设计稿后开始编码。
+
+**修复**：
+- `lib/widgets/tablet_row.dart` 新增三列等高原语 `tripleColumnRow`：IntrinsicHeight + Row(stretch) + 三个等宽 Expanded，同行三卡等高拉伸、底部对齐；缺席列用 SizedBox.expand 占位保持 1/3 宽。沿用 App 既有 `equalHeightRow` 的成熟模式，不裁切内容。
+- `lib/pages/stats_page.dart`：数据洞察页 `_tabletColumns` 由两两配对改为三个一组冲刷成行（三列等高）；概览 / 分区标题 / 偏好影片海报墙仍独占整行。
+- `lib/pages/watch_calendar_page.dart`：观影日历页平板分支由「月历 7:5 当日 + 概览整行」改为「月历 / 当日详情 / 月度概览」三列等高；海报墙仍独占整行限宽居中。
+- `lib/pages/year_report_page.dart`：观影年报页 hero 下由竖排改为「月度热力 / 年度成就 / 观影构成」三列等高；hero 与年度偏好影片海报墙仍整行。第三列「观影构成」复用 `sum.movies / episodes / topMonth / activeDays` 已有真实字段，不引入新口径。
+- 手机布局零改动；统计口径、三处共用海报墙样式开关、分享图、平板限宽居中全部沿用原逻辑。
+
+**验证**：
+- `flutter analyze`：**0 error**（264 条存量 info 级提示不变，改动文件无新增 error/warning）。
+- `test/tablet_data_layout_test.dart`：新增 `tripleColumnRow = IntrinsicHeight + Row(stretch) + 三 Expanded` 渲染用例；源码守卫改为三列（洞察页三卡一组、日历页三列等高、海报墙仍整行）；横屏渲染用例确认三列不溢出、不抛异常。
+- 全量 `flutter test --concurrency=1`：**1043/1043 通过**（较 v2.0.150 多 1 个，因新增三列组件用例）。三处页面 UI 改动不在 golden 覆盖范围内，无需重录。
+- Release arm64 构建成功；aapt 校验 `versionCode=351 / versionName=2.0.151`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
+- APK 产物：`/workspace/release/camby-2.0.151-release-arm64.apk`（66 MB，sha256 `f38a46deeaa7e1c933bf36393acd14a6d16a41ef09d29e28357a4bc94390a101`）。

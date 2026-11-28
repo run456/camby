@@ -94,6 +94,6 @@ void main() {
   });
 
   test('版本号', () {
-    expect(kClientVersion, '2.0.150');
+    expect(kClientVersion, '2.0.151');
   });
 }

@@ -573,32 +573,38 @@ class _StatCell {
   final bool spacer;
 }
 
-/// 平板双栏布局（v2.0.104 重写）：等宽双列 · 按行对齐 · 等高拉伸填满。
+/// 平板三栏布局（v2.0.151 重写）：4+4+4 三列 · 按行对齐 · 同行等高。
 ///
-/// 旧实现（v2.0.9）把卡片左右交替塞进两条**独立流式** Column，各列高度由
-/// 数据决定、互不影响 —— 同行卡片底边与下一张起点必然错位（用户截图反馈）。
-/// 新规则：页头/分区标题保持整行；卡片按顺序两两打包成"行"，每行经
-/// [equalHeightRow] 做到两列等宽、顶部对齐、矮卡拉伸到与高卡同高；每行作为
-/// 一个 ListView item，进入视口时才 build，保持懒构造（守卫要求）。
+/// 旧实现（v2.0.104-150）两两打包成双列，宽屏上每张卡被拉到 ~500dp 而内容
+/// 只占半屏；用户要求一屏三块信息且三卡高度固定一致。新规则：页头/分区标题/
+/// 概览/偏好影片海报墙保持整行；信息卡按顺序三个一组打包成"行"，每行经
+/// [tripleColumnRow] 做到三列等宽、同行等高拉伸；每行作为一个 ListView
+/// item，进入视口时才 build，保持懒构造（守卫要求）。
 List<WidgetBuilder> _tabletColumns(bool wide, List<_StatCell> cells) {
   // 手机：每项（含间距）原样交给 ListView.builder，只在进入视口时构造。
   if (!wide) return [for (final c in cells) c.build];
 
-  // v2.0.133：改为「顺序遍历 + 就地整行」。
-  // 旧实现把所有 isCard:false（分区标题、概览）统一提到顶部 head，导致
-  // 插入新的整行项（偏好影片海报墙）时会被错误地提前到所有信息卡之前。
-  // 新规则：遇到整行项先把手上累积的信息卡两两冲刷成行，再按原始顺序
-  // 输出整行项；信息卡仍两两配对、6:6 等宽、顶部对齐、各卡自然高度。
+  // v2.0.151：改为「顺序遍历 + 三列等高整行」。
+  // 用户反馈双列在宽屏上每张卡被拉到 ~500dp、内容只占半屏，浪费横向空间；
+  // 三列 4+4+4 一屏看三块信息。遇到整行项（分区标题/概览/偏好影片海报墙）
+  // 先把手上累积的信息卡三个一组冲刷成行，再按原始顺序输出整行项；
+  // 信息卡三个一组、等宽、同行等高拉伸（高度一致），海报墙仍独占整行。
   final out = <WidgetBuilder>[];
   final cards = <WidgetBuilder>[];
 
   void flushCards() {
-    for (var i = 0; i < cards.length; i += 2) {
-      final left = cards[i];
-      final right = i + 1 < cards.length ? cards[i + 1] : null;
+    for (var i = 0; i < cards.length; i += 3) {
+      final a = cards[i];
+      final b = i + 1 < cards.length ? cards[i + 1] : null;
+      final c = i + 2 < cards.length ? cards[i + 2] : null;
       out.add((context) => Padding(
         padding: const EdgeInsets.only(bottom: kTabletColumnGap),
-        child: proportionalRow(context, left(context), right?.call(context)),
+        child: tripleColumnRow(
+          context,
+          a(context),
+          b?.call(context),
+          c?.call(context),
+        ),
       ));
     }
     cards.clear();

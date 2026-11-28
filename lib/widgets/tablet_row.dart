@@ -75,5 +75,36 @@ Widget proportionalRow(
   );
 }
 
+/// v2.0.151 平板「数据」tab 三列等高布局行组件。
+///
+/// 背景：用户反馈双列（两卡一行）在 1194+dp 横屏上每张卡被拉到 ~500dp 宽、
+/// 内容却只占半屏，浪费横向空间；改为 4+4+4 三列，一屏看三块信息。
+/// 同时明确要求「三个卡片在一起时每个卡片高度固定/保持一致」——
+/// 仍用 [IntrinsicHeight] + Row(stretch) 让同行三卡等高，视觉上高度一致。
+///
+/// 三张卡各占一个等宽 [Expanded]；不足三张时缺席的列用 [SizedBox.expand]
+/// 占位，保证另外的列不会被拉满整行（奇数尾卡保持 1/3 宽）。
+/// 仅平板分支调用，手机端不受影响。
+Widget tripleColumnRow(
+  BuildContext context,
+  Widget? first,
+  Widget? second,
+  Widget? third, {
+  double gap = kTabletColumnGap,
+}) {
+  return IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: first ?? const SizedBox.expand()),
+        SizedBox(width: gap),
+        Expanded(child: second ?? const SizedBox.expand()),
+        SizedBox(width: gap),
+        Expanded(child: third ?? const SizedBox.expand()),
+      ],
+    ),
+  );
+}
+
 /// 平板内容区最大宽度（居中）。宽屏上卡片不再被拉到 1600+dp 那么扁。
 const double kTabletContentMaxWidth = 1240.0;

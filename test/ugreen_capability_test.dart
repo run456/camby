@@ -221,11 +221,11 @@ void main() {
 
   group('版本与文档', () {
     test('版本与文档同步到 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.150+350'), isTrue);
-      expect(src('README.md').contains('v2.0.150 (350)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.150 (350)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.151+351'), isTrue);
+      expect(src('README.md').contains('v2.0.151 (351)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.151 (351)'), isTrue);
       expect(src('VERIFICATION.md').contains('§108'), isTrue);
-      expect(src('lib/models.dart').contains("kClientVersion = '2.0.150'"),
+      expect(src('lib/models.dart').contains("kClientVersion = '2.0.151'"),
           isTrue);
     });
   });

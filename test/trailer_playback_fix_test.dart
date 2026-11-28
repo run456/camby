@@ -77,8 +77,8 @@ void main() {
 
   group('版本号', () {
     test('版本号与 pubspec 一致', () {
-      expect(kClientVersion, '2.0.150');
-      expect(src('pubspec.yaml').contains('version: 2.0.150+350'), isTrue);
+      expect(kClientVersion, '2.0.151');
+      expect(src('pubspec.yaml').contains('version: 2.0.151+351'), isTrue);
     });
   });
 }

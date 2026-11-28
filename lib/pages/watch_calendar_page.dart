@@ -243,13 +243,10 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
         const SizedBox(height: 12),
       ],
       if (wide) ...[
-        // v2.0.133 平板重排：月历主区仍 7:5 并排；月度概览与本月海报墙
-        // 各自独占整行——概览卡矮、海报墙高，旧版 6:6 配对会在概览下方
-        // 留出大片空白，且宽幅海报被压成半宽。海报墙整行后限宽居中。
-        proportionalRow(context, calendarCard, dayCard,
-            leftFlex: 7, rightFlex: 5),
-        const SizedBox(height: 12),
-        summaryCard,
+        // v2.0.151 平板重排：月历 / 当日详情 / 月度概览三列等高并排，
+        // 一屏同时看三块信息；三卡经 tripleColumnRow 等高拉伸、底部对齐。
+        // 本月海报墙内容高度随 6×2 / 3×4 变化太大，仍独占整行限宽居中。
+        tripleColumnRow(context, calendarCard, dayCard, summaryCard),
         const SizedBox(height: 12),
         posterCard,
         const SizedBox(height: 12),
