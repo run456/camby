@@ -15,6 +15,7 @@ import 'theme_controller.dart';
 import 'widgets/liquid_press.dart';
 import 'widgets/status_bar_blur.dart';
 import 'widgets/haptics.dart';
+import 'widgets/poster_wall_card.dart';
 import 'pages/home_page.dart';
 import 'pages/detail_page.dart';
 import 'pages/player_page.dart';
@@ -49,6 +50,8 @@ Future<void> main() async {
   // 触感开关要在首个可交互帧之前读好，否则第一次点按会用错档位。
   // load() 内部自带兜底，插件未注册也不会阻断启动。
   await AppHaptics.load();
+  // v2.0.148：海报墙样式（规整网格 / 拼贴）三处共用开关，启动读一次。
+  await PosterWallStyleStore.load();
   _guard('Inspire.warmUp', Inspire.warmUp);
   _guard('imageCache', () {
     // 图片内存缓存：千部库滚动时减少「解码→淘汰→再解码」抖动。

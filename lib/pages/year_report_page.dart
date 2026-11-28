@@ -368,6 +368,8 @@ class _YearCard extends StatelessWidget {
           posterUrl: item?.posterUrlFor(320) ?? item?.posterUrl ?? posterUrl,
           // v2.0.143：次数为主、角标叠加时长。
           badge: watchBadge(count, minutes),
+          // v2.0.148：拼贴版主块按观看时长取最大值。
+          minutes: minutes,
         ),
     ];
     final topCard = Column(
@@ -384,6 +386,8 @@ class _YearCard extends StatelessWidget {
               message: kYearTopExplain,
               color: Colors.white,
             ),
+            const SizedBox(width: 7),
+            const PosterWallStyleSwitch(color: Colors.white),
             const SizedBox(width: 7),
             PosterWallShareButton(
               label: '分享偏好',

@@ -1551,6 +1551,8 @@ class _TopMoviesState extends State<_TopMovies> {
             (m['count'] as int?) ?? 0,
             (m['minutes'] as num?)?.toDouble() ?? 0,
           ),
+          // v2.0.148：拼贴版主块按观看时长取最大值。
+          minutes: (m['minutes'] as num?)?.toDouble() ?? 0,
         ),
     ];
     return Glass(
@@ -1569,6 +1571,8 @@ class _TopMoviesState extends State<_TopMovies> {
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                 ),
               ),
+              const PosterWallStyleSwitch(),
+              const SizedBox(width: 6),
               PosterWallShareButton(
                 label: '分享偏好',
                 busy: _sharing,

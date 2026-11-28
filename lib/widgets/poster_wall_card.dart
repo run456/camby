@@ -5,9 +5,11 @@
 // 月报、洞察页偏好影片、年报年度偏好影片三处共用这一份实现，避免样式漂移。
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../theme.dart';
 import '../ugreen_resource.dart';
@@ -34,12 +36,88 @@ class PosterWallItem {
     required this.name,
     required this.posterUrl,
     required this.badge,
+    this.minutes = 0,
   });
 
   final String name;
   final String? posterUrl;
   final String badge;
+
+  /// v2.0.148：本月/本年观看时长（分钟）。拼贴版主块按它取最大值，
+  /// 网格版不用。角标仍用 [badge]（次数为主·时长为辅），口径不变。
+  final double minutes;
 }
+
+/// v2.0.148：海报墙展示样式。三处共用同一个持久化开关。
+enum PosterWallStyle { grid, mosaic }
+
+/// v2.0.148：三处海报墙共用的样式开关（持久化）。
+///
+/// 模仿 [AppHaptics] 的静态门面：main() 启动时 [load] 一次读进内存，
+/// 点开关时 [set] 立即通知监听者并写回磁盘。三处页面都通过
+/// [PosterWallSection] 间接监听 [_style]，因此一处切换三处同步生效，
+/// 分享图也跟随当前样式生成。读写都做静默兜底，插件不可用时不影响业务。
+class PosterWallStyleStore {
+  PosterWallStyleStore._();
+
+  static final ValueNotifier<PosterWallStyle> _style =
+      ValueNotifier<PosterWallStyle>(PosterWallStyle.grid);
+
+  static ValueListenable<PosterWallStyle> get listenable => _style;
+  static PosterWallStyle get style => _style.value;
+
+  static const String _prefKey = 'set_poster_wall_style';
+
+  /// 在 main() 启动补丁里 await 一次，把上次的选择读进内存。
+  static Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _style.value =
+          prefs.getString(_prefKey) == 'mosaic'
+              ? PosterWallStyle.mosaic
+              : PosterWallStyle.grid;
+    } catch (_) {
+      // 测试宿主 / 插件未注册：保持默认网格，不影响启动。
+    }
+  }
+
+  /// 开关点击时调用：立即生效 + 持久化。写失败不影响内存值。
+  static Future<void> set(PosterWallStyle value) async {
+    _style.value = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefKey, value.name);
+    } catch (_) {
+      // 持久化失败不该让开关点不动，内存值已经生效。
+    }
+  }
+}
+
+/// v2.0.148：拼贴版主块（左侧全高）的索引——取观看时长最高的一部。
+/// 时长相同则取传入顺序靠前者（三处调用方都已按次数降序，等价于次数高优先）。
+/// 抽成纯函数便于单测。
+int mosaicLeadIndex(List<PosterWallItem> items) {
+  if (items.isEmpty) return -1;
+  var best = 0;
+  for (var i = 1; i < items.length; i++) {
+    if (items[i].minutes > items[best].minutes) best = i;
+  }
+  return best;
+}
+
+/// v2.0.148：拼贴版的重新排序——主块（时长最高）提到最前，其余保持原顺序。
+List<PosterWallItem> mosaicOrdered(List<PosterWallItem> items) {
+  final lead = mosaicLeadIndex(items);
+  if (lead <= 0) return List.unmodifiable(items);
+  final out = <PosterWallItem>[items[lead]];
+  for (var i = 0; i < items.length; i++) {
+    if (i != lead) out.add(items[i]);
+  }
+  return List.unmodifiable(out);
+}
+
+/// v2.0.148：拼贴版可展示的海报数（主块1+中块2+小块7），第 11 部起并入聚合块。
+const int mosaicVisiblePosters = 10;
 
 /// 月报同款深色海报墙卡。固定 4×3 = 12 部，不足时留占位但不改变列数。
 class PosterWallCard extends StatelessWidget {
@@ -50,6 +128,7 @@ class PosterWallCard extends StatelessWidget {
     required this.items,
     this.emptyText = '暂无观影记录',
     this.icon = Icons.calendar_month_outlined,
+    this.style = PosterWallStyle.grid,
   });
 
   final String title;
@@ -57,6 +136,7 @@ class PosterWallCard extends StatelessWidget {
   final List<PosterWallItem> items;
   final String emptyText;
   final IconData icon;
+  final PosterWallStyle style;
 
   /// 手机端列数（4×3）。平板由 [tabletColumns] 覆盖，总条目数不变。
   static const int columns = 4;
@@ -140,6 +220,8 @@ class PosterWallCard extends StatelessWidget {
                 style: TextStyle(fontSize: 11, color: AppColors.muted),
               ),
             )
+          else if (style == PosterWallStyle.mosaic)
+            _mosaicWall(shown, cols)
           else
             for (var row = 0; row < (shown.length / cols).ceil(); row++) ...[
               if (row > 0) const SizedBox(height: 7),
@@ -177,13 +259,140 @@ class PosterWallCard extends StatelessWidget {
     );
   }
 
-  Widget _posterTile(PosterWallItem item, int cols) {
+  /// v2.0.148：拼贴版海报墙。
+  ///
+  /// 6 列 × 4 行等分画面：
+  ///  - 主块①：左侧 2 列 × 4 行全高，时长最高（由 [mosaicOrdered] 排到首位）；
+  ///  - ②③：右上各 2 列 × 2 行；
+  ///  - 右下 4 列 × 2 行：④–⑩ 共 7 个小块 + 1 个「其余 N 部」聚合块。
+  /// 块间仅留 3px 缝、近乎无圆角，贴参考图的「整张画面」观感。
+  /// 用 AspectRatio 固定整体比例，配合 Expanded(flex) 按格数分配，不依赖像素。
+  Widget _mosaicWall(List<PosterWallItem> shown, int cols) {
+    final ordered = mosaicOrdered(shown);
+    // 主块 + ②③ + 7 小块 = 10 张，其余并入聚合块
+    final posters = ordered.take(mosaicVisiblePosters).toList(growable: false);
+    final restCount = shown.length - posters.length;
+    final gap = 3.0;
+
+    // v2.0.148：主块最大、②③常规、右下小块收小，贴近参考图的层级观感。
+    Widget cell(PosterWallItem item, {double scale = 1.0}) =>
+        _posterTile(item, cols, radius: 2, fontScale: scale);
+
+    Widget? lead() =>
+        posters.isNotEmpty ? cell(posters[0], scale: 1.25) : null;
+    Widget? mid(int i) => i < posters.length ? cell(posters[i]) : null;
+    Widget? small(int i) =>
+        i < posters.length ? cell(posters[i], scale: 0.85) : null;
+
+    // 右下 4 列 × 2 行 = 8 格：④–⑩(7) + 聚合(1)
+    final bottom = <Widget>[];
+    for (var i = 3; i < 10; i++) {
+      final t = small(i);
+      bottom.add(
+        Expanded(
+          child: t ??
+              Container(
+                color: AppColors.w.withValues(alpha: 0.05),
+              ),
+        ),
+      );
+    }
+    bottom.add(
+      Expanded(
+        child: _restCell(restCount),
+      ),
+    );
+
+    return AspectRatio(
+      aspectRatio: 1.0,
+      child: Row(
+        children: [
+          // 主块：2 列宽，全高
+          Expanded(flex: 2, child: lead() ?? const SizedBox.shrink()),
+          SizedBox(width: gap),
+          // 右侧 4 列
+          Expanded(
+            flex: 4,
+            child: Column(
+              children: [
+                // 上半：②③ 各 2 列 × 2 行
+                Expanded(
+                  flex: 2,
+                  child: Row(
+                    children: [
+                      Expanded(child: mid(1) ?? const SizedBox.shrink()),
+                      SizedBox(width: gap),
+                      Expanded(child: mid(2) ?? const SizedBox.shrink()),
+                    ],
+                  ),
+                ),
+                SizedBox(height: gap),
+                // 下半：4 列 × 2 行小块 + 聚合
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    children: [
+                      Expanded(child: Row(children: _withGaps(bottom.sublist(0, 4), gap))),
+                      SizedBox(height: gap),
+                      Expanded(child: Row(children: _withGaps(bottom.sublist(4, 8), gap))),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 给一行 widget 之间插入等宽间隙（拼贴专用）。
+  List<Widget> _withGaps(List<Widget> children, double gap) {
+    final out = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) out.add(SizedBox(width: gap));
+      out.add(children[i]);
+    }
+    return out;
+  }
+
+  /// 聚合块：「其余 N 部」，无多余条目时显示「更多」。
+  Widget _restCell(int restCount) {
+    return Container(
+      color: const Color(0xFF1B2030),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            restCount > 0 ? '$restCount 部' : '更多',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF9FB0CC),
+            ),
+          ),
+          const Text(
+            '其余',
+            style: TextStyle(fontSize: 8.5, color: Color(0xFF7C8AA8)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _posterTile(
+    PosterWallItem item,
+    int cols, {
+    double? radius,
+    double fontScale = 1.0,
+  }) {
     // 磁盘仍按 1200px 要图并保留原图（fullResDiskCache），分享放大不糊；
     // v2.0.142：内存解码宽度按列数收紧（平板 600 / 手机 480），12 张图内存
     // 降到原来的约 1/4，解决低内存平板偶发未响应。
     final url = posterUrlAtWidth(item.posterUrl, 1200);
     return ClipRRect(
-      borderRadius: BorderRadius.circular(tileRadius),
+      borderRadius: BorderRadius.circular(radius ?? tileRadius),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -227,8 +436,8 @@ class PosterWallCard extends StatelessWidget {
                         item.badge,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 8,
+                        style: TextStyle(
+                          fontSize: 8 * fontScale,
                           height: 1.1,
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
@@ -240,8 +449,8 @@ class PosterWallCard extends StatelessWidget {
                     item.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 8.5,
+                    style: TextStyle(
+                      fontSize: 8.5 * fontScale,
                       color: Colors.white,
                       fontWeight: FontWeight.w600,
                     ),
@@ -318,6 +527,47 @@ class PosterWallShareButton extends StatelessWidget {
   }
 }
 
+/// v2.0.148：三处共用的「网格 / 拼贴」样式切换按钮。
+///
+/// 紧凑图标按钮，和「分享」按钮并排放在标题行右侧。点击切换全局样式，
+/// [PosterWallSection] 监听同一个 store，三处海报墙同步重绘。
+class PosterWallStyleSwitch extends StatelessWidget {
+  const PosterWallStyleSwitch({super.key, this.color});
+
+  /// 图标颜色。年报等深色页可传浅色；不传则用 [AppColors.muted]。
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<PosterWallStyle>(
+      valueListenable: PosterWallStyleStore.listenable,
+      builder: (context, style, _) {
+        final isMosaic = style == PosterWallStyle.mosaic;
+        return LiquidPress(
+          radius: 12,
+          onTap: () => PosterWallStyleStore.set(
+            isMosaic ? PosterWallStyle.grid : PosterWallStyle.mosaic,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AppColors.w.withValues(alpha: 0.22),
+              ),
+            ),
+            child: Icon(
+              isMosaic ? Icons.grid_view_rounded : Icons.dashboard_rounded,
+              size: 13,
+              color: color ?? AppColors.muted,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// 把已经挂在屏幕上的海报墙卡按 3 倍光栅化并调用系统分享。
 /// 三处共用同一套文件名/清晰度，保证分享出去的 PNG 完全一致。
 Future<void> sharePosterWallImage(
@@ -383,25 +633,33 @@ class PosterWallSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final card = RepaintBoundary(
-      key: boundaryKey,
-      child: PosterWallCard(
-        title: title,
-        subtitle: subtitle,
-        items: items,
-        emptyText: emptyText,
-        icon: icon,
-      ),
-    );
-    // 仅平板（逻辑宽 ≥ 840dp）限宽居中；手机端不限制，海报卡通栏铺满。
-    // v2.0.141：断点抽成 [kPosterWallTabletBreakpoint]，与卡片列数共用。
-    final screenW = MediaQuery.sizeOf(context).width;
-    if (screenW < kPosterWallTabletBreakpoint) return card;
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: kPosterWallWideMaxWidth),
-        child: card,
-      ),
+    // v2.0.148：监听共用样式开关，一处切换三处海报墙同步重绘，
+    // 分享图（RepaintBoundary 内）也跟着当前样式生成。
+    return ValueListenableBuilder<PosterWallStyle>(
+      valueListenable: PosterWallStyleStore.listenable,
+      builder: (context, style, _) {
+        final card = RepaintBoundary(
+          key: boundaryKey,
+          child: PosterWallCard(
+            title: title,
+            subtitle: subtitle,
+            items: items,
+            emptyText: emptyText,
+            icon: icon,
+            style: style,
+          ),
+        );
+        // 仅平板（逻辑宽 ≥ 840dp）限宽居中；手机端不限制，海报卡通栏铺满。
+        // v2.0.141：断点抽成 [kPosterWallTabletBreakpoint]，与卡片列数共用。
+        final screenW = MediaQuery.sizeOf(context).width;
+        if (screenW < kPosterWallTabletBreakpoint) return card;
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: kPosterWallWideMaxWidth),
+            child: card,
+          ),
+        );
+      },
     );
   }
 }

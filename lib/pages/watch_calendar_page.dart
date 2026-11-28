@@ -795,6 +795,8 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
           posterUrl: e.posterUrl,
           // v2.0.143：次数为主、角标叠加本月累计时长。
           badge: watchBadge(counts[e.itemId] ?? 0, minutesByItem[e.itemId] ?? 0),
+          // v2.0.148：拼贴版主块按观看时长取最大值。
+          minutes: minutesByItem[e.itemId] ?? 0,
         ),
     ];
 
@@ -818,6 +820,8 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
                 message: kMonthlyExplain,
               ),
               const Spacer(),
+              const PosterWallStyleSwitch(),
+              const SizedBox(width: 6),
               PosterWallShareButton(
                 label: '分享月报',
                 onTap: () => _sharePosterWall(sum),

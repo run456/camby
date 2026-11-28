@@ -4926,3 +4926,20 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 全量 `flutter test --concurrency=1`：**1029/1029 通过**（较 v2.0.146 的 1017 多 12 个）。设置页新增两行导致浅色「我的」golden 预期内变化，已按惯例 `--update-goldens` 重录。
 - Release arm64 构建成功；aapt 校验 `versionCode=347 / versionName=2.0.147`。
 - APK 产物：`/workspace/release/camby-2.0.147-release-arm64.apk`，sha256 `9662ae5c797db0d0d693bde353bd3acd6d511f928a0b9652ace24ffca905032f`（66 MB）。
+
+## §158 v2.0.148（拼贴版海报墙 · 三处共用网格/拼贴切换）
+
+**用户诉求**：按给定的统计页参考图做一版拼贴式海报墙版式，可与现有规整网格切换显示，先出设计稿不动代码；确认要点：主块按时长、主块比例由实现方定、三处共用开关。设计稿 `/workspace/camby_poster_collage_design.html`，确认后实现。
+
+**实现**：
+- `poster_wall_card.dart`：`PosterWallItem` 增 `minutes` 字段；新增 `PosterWallStyle` 枚举、`mosaicLeadIndex`/`mosaicOrdered` 纯函数、`mosaicVisiblePosters=10`；`PosterWallCard` 增 `style` 参数，`build` 按 style 走网格或 `_mosaicWall`。拼贴布局用 `AspectRatio(1.0)` + `Expanded(flex)`：主块左 2/6 全高、②③ 右上各 2×2、右下 4×2 放 ④–⑩ 共 7 张 + 1 个「其余 N 部」聚合块；块间 3px 缝、极小圆角、字体按主/中/小块分级缩放（1.25/1.0/0.85）。原有网格版渲染完全不变。
+- 新增 `PosterWallStyleStore`（静态门面 + `ValueNotifier`，模仿 `AppHaptics`）：开关持久化到 `set_poster_wall_style`，`load()`/`set()` 均静默兜底；`main()` 启动读一次。新增 `PosterWallStyleSwitch` 图标按钮（网格↔拼贴）。
+- `PosterWallSection` 监听 store：一处切换三处海报墙（月报/偏好影片/年度偏好）同步重绘，`RepaintBoundary` 内分享图跟随当前样式，限宽居中逻辑不变。
+- 三处调用方补传 `minutes`（月报 `minutesByItem`、偏好 `(m['minutes'])`、年报 `minutes`），标题行各加一个 `PosterWallStyleSwitch`（年报深色页传 `Colors.white`）。
+- 统计口径（次数/时长/剔除库外/番号兜底补封面）全部不动，仅换排版。
+
+**验证**：
+- `flutter analyze`：**0 error**（存量 info 级提示不变）。
+- 新增 `test/poster_mosaic_test.dart`（15 用例：主块选取/排序/开关持久化/两种样式渲染/源码守卫），全量 `flutter test --concurrency=1`：**1044/1044 通过**（较 v2.0.147 的 1029 多 15 个）。三处页面 UI 改动不在 golden 覆盖范围内，无需重录。
+- Release arm64 构建成功；aapt 校验 `versionCode=348 / versionName=2.0.148`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
+- APK 产物：`/workspace/release/camby-2.0.148-release-arm64.apk`（66 MB，sha256 `647b28d5c74598209389642c8f04e88099d55668b21b3e12b8772d1d4bac1b73`）。
