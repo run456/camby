@@ -166,7 +166,7 @@ void main() {
       );
     });
 
-    test('海报墙用大图缓存 + 统一公共卡片 + 全月聚合', () {
+    test('海报墙用大图缓存 + 统一公共卡片 + 全时段/年/月聚合', () {
       final s = src('lib/pages/watch_calendar_page.dart');
       final card = src('lib/widgets/poster_wall_card.dart');
       // v2.0.142：磁盘保留 1200 原图给分享，内存解码按列数收紧（480/600）。
@@ -180,18 +180,17 @@ void main() {
       expect(card.contains('static const int columns = 4;'), isTrue);
       expect(card.contains('static const int rows = 3;'), isTrue);
       expect(card.contains('static const int maxItems = columns * rows;'), isTrue);
-      expect(s.contains('aggregateMonthWatchMinutes(events, prefix)'), isTrue);
-      // v2.0.143：角标次数叠加时长（watchBadge），仍用完整月事件聚合
-      expect(s.contains('watchBadge(counts[e.itemId] ?? 0, minutesByItem[e.itemId] ?? 0)'), isTrue);
-      expect(s.contains('final totals = aggregateMonthWatchMinutes(events, prefix);'), isTrue);
+      // v2.0.152：日历不再放海报墙，聚合逻辑迁到洞察页 _topMoviesFor
+      expect(s.contains('PosterWallSection('), isFalse);
+      final st = src('lib/pages/stats_page.dart');
+      expect(st.contains('aggregateWatchStats(inLibrary, prefix)'), isTrue);
+      expect(st.contains('badge: watchBadge('), isTrue);
       // v2.0.144：角标移到底部片名区，空角标不渲染（不再显示「未记录」）
       expect(card.contains('if (item.badge.isNotEmpty)'), isTrue);
       expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
-      // v2.0.133：海报墙 12 部（4×3）按观看次数降序选（不再是事件顺序前 12）
-      expect(s.contains('final counts = <String, int>{};'), isTrue);
-      expect(s.contains('counts[b]!.compareTo(counts[a]!)'), isTrue);
-      expect(s.contains('for (final id in topIds.take(PosterWallCard.maxItems))'), isTrue);
-      expect(s.contains('if (!seen.add(e.itemId)) continue;'), isFalse);
+      // v2.0.152：洞察页海报墙 12 部按观看次数降序选
+      expect(st.contains('ranked.take(PosterWallCard.maxItems)'), isTrue);
+      expect(st.contains('libraryIds.contains(e.itemId)'), isTrue);
     });
 
     test('投屏两个开关有通用 HLS 风险提示，默认仍关闭', () {
@@ -205,9 +204,9 @@ void main() {
     });
 
     test('版本与验证文档同步到 v2.0.102', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.151+351'), isTrue);
-      expect(src('README.md').contains('v2.0.151 (351)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.151 (351)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.152+352'), isTrue);
+      expect(src('README.md').contains('v2.0.152 (352)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.152 (352)'), isTrue);
       expect(src('VERIFICATION.md').contains('§112'), isTrue);
     });
   });

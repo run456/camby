@@ -108,7 +108,7 @@ void main() {
       final cal = src('lib/pages/watch_calendar_page.dart');
       final yr = src('lib/pages/year_report_page.dart');
       expect(stats.contains('badge: watchBadge('), isTrue);
-      expect(cal.contains('badge: watchBadge(counts[e.itemId] ?? 0'), isTrue);
+      expect(cal.contains('PosterWallSection('), isFalse);
       expect(yr.contains('badge: watchBadge(count, minutes)'), isTrue);
     });
 
@@ -153,9 +153,9 @@ void main() {
       final app = src('lib/app_state.dart');
       expect(app.contains('final libraryIds = {for (final e in _items) e.id};'), isTrue);
       expect(app.contains('libraryIds.contains(e.itemId)'), isTrue);
-      final cal = src('lib/pages/watch_calendar_page.dart');
-      expect(cal.contains('final libraryIds = {for (final e in widget.state.items) e.id};'), isTrue);
-      expect(cal.contains('events.where((e) => libraryIds.contains(e.itemId))'), isTrue);
+      final stats = src('lib/pages/stats_page.dart');
+      expect(stats.contains('final libraryIds = {for (final e in widget.state.items) e.id};'), isTrue);
+      expect(stats.contains('libraryIds.contains(e.itemId)'), isTrue);
       final yr = src('lib/pages/year_report_page.dart');
       expect(yr.contains('final libraryIds = {for (final e in widget.state.items) e.id};'), isTrue);
       expect(yr.contains('libraryIds.contains(e.itemId)'), isTrue);
@@ -169,7 +169,7 @@ void main() {
 
   group('版本号', () {
     test('升到 2.0.151 (351)', () {
-      expect(kClientVersion, '2.0.151');
+      expect(kClientVersion, '2.0.152');
     });
   });
 }

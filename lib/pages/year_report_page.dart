@@ -435,40 +435,16 @@ class _YearCard extends StatelessWidget {
       ),
     );
 
-    // v2.0.151：第三张信息卡「观影构成」——复用 hero 已有的真实字段
-    // （电影/剧集/最热月/观影天数），只为在平板上凑齐三列，不引入新口径。
-    final composition = Glass(
-      radius: 18,
-      blur: 20,
-      tint: 0.08,
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('观影构成',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 12),
-          _Metric('电影', '${sum.movies} 部', AppColors.primary),
-          const SizedBox(height: 10),
-          _Metric('剧集', '${sum.episodes} 集', AppColors.cyan),
-          const SizedBox(height: 10),
-          _Metric('最热月份', '${sum.topMonth ?? 0} 月', AppColors.warn),
-          const SizedBox(height: 10),
-          _Metric('观影天数', '${sum.activeDays} 天', AppColors.secondary),
-        ],
-      ),
-    );
-
     final gap = wide ? 14.0 : 12.0;
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         hero,
         SizedBox(height: gap),
-        // v2.0.151 平板三列等高：月度热力 / 年度成就 / 观影构成；
-        // hero 与年度偏好影片海报墙仍是整行，海报墙高度不牵连其它卡。
+        // v2.0.152：删除与 hero 四项完全重复的「观影构成」卡；
+        // 平板恢复月度热力 / 年度成就两列等高，hero 与海报墙仍整行。
         if (wide)
-          tripleColumnRow(context, heat, badges, composition)
+          equalHeightRow(context, heat, badges)
         else ...[
           heat,
           SizedBox(height: gap),

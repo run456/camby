@@ -153,59 +153,76 @@ class _StatsPageState extends State<StatsPage> {
     );
   }
 
-  /// 每日观看时长：插件逐日数据优先 → 活动日志配对时长 →
-  /// v2.0.11 已看历史近似（DatePlayed 当天按片长计 1 次，日志/插件都不可用时兜底）
-  static List<DailyPlayback> _buildDaily(
-    PlaybackReport? playback,
-    ActivitySummary? activity,
-    List<MediaItem> history,
-  ) {
-    if (playback != null && playback.daily.isNotEmpty) return playback.daily;
-    final dm = activity?.dailyMinutes;
-    if (dm == null || dm.isEmpty) {
-      if (history.isEmpty) return const [];
-      final now = DateTime.now();
-      final daily = <String, DailyPlayback>{};
-      for (final e in history) {
-        final t = e.lastPlayedAt;
-        if (t == null || t <= 0) continue;
-        final d = DateTime.fromMillisecondsSinceEpoch(t);
-        if (now.difference(d).inDays > 30) continue;
-        final k =
-            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-        final cur = daily[k];
-        daily[k] = DailyPlayback(
-          date: DateTime(d.year, d.month, d.day),
-          minutes: (cur?.minutes ?? 0) + e.runtimeMin,
-          plays: (cur?.plays ?? 0) + 1,
-        );
-      }
-      if (daily.isEmpty) return const [];
-      // 补齐 30 天序列（空天为 0）
-      final out = <DailyPlayback>[];
-      for (var i = 29; i >= 0; i--) {
-        final d = DateTime(
-          now.year,
-          now.month,
-          now.day,
-        ).subtract(Duration(days: i));
-        final k =
-            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-        out.add(daily[k] ?? DailyPlayback(date: d, minutes: 0, plays: 0));
-      }
-      return out;
+  /// v2.0.152：按时间前缀聚合偏好影片榜。口径与 [AppState.topMoviesFromEvents]
+  /// 完全一致（watchEvents，排除预告片、剔除库外影片、次数为主时长为辅），
+  /// 只是多一层年份 / 月份前缀过滤。三份结果一次算好，切换时零请求。
+  List<Map<String, dynamic>> _topMoviesFor(String prefix) {
+    final libraryIds = {for (final e in widget.state.items) e.id};
+    final inLibrary = widget.state.countableWatchEvents
+        .where((e) => libraryIds.contains(e.itemId))
+        .toList(growable: false);
+    final agg = aggregateWatchStats(inLibrary, prefix);
+    final byId = {for (final e in widget.state.items) e.id: e};
+    final names = <String, String>{
+      for (final e in widget.state.items) e.id: e.name,
+      ...widget.state.activityItemNames,
+    };
+    final ranked = agg.counts.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        if (byCount != 0) return byCount;
+        final byMin = (agg.minutes[b.key] ?? 0).compareTo(agg.minutes[a.key] ?? 0);
+        if (byMin != 0) return byMin;
+        return a.key.compareTo(b.key);
+      });
+    final out = <Map<String, dynamic>>[];
+    for (final e in ranked.take(PosterWallCard.maxItems)) {
+      out.add({
+        'item': byId[e.key],
+        'name': names[e.key] ?? '库外影片',
+        'count': e.value,
+        'minutes': agg.minutes[e.key] ?? 0,
+        'posterUrl':
+            byId[e.key]?.posterUrl ?? widget.state.activityItemPosters[e.key],
+      });
+    }
+    return out;
+  }
+
+  /// v2.0.152：统一到 watchEvents 的近 30 天日序列，与日历/年报同源。
+  /// 只取最近 30 天并补齐空天，避免不同数据源解析路径造成数字对不上。
+  static List<DailyPlayback> _buildDailyFromEvents(List<WatchEvent> events) {
+    if (events.isEmpty) return const [];
+    final byDay = <String, DailyPlayback>{};
+    for (final e in events) {
+      final d = DateTime.tryParse(e.date);
+      if (d == null) continue;
+      final cur = byDay[e.date];
+      byDay[e.date] = DailyPlayback(
+        date: DateTime(d.year, d.month, d.day),
+        minutes: (cur?.minutes ?? 0) + e.minutes,
+        plays: (cur?.plays ?? 0) + 1,
+      );
     }
     final now = DateTime.now();
     return List.generate(30, (i) {
-      final d = DateTime(
-        now.year,
-        now.month,
-        now.day,
-      ).subtract(Duration(days: 29 - i));
+      final d = DateTime(now.year, now.month, now.day)
+          .subtract(Duration(days: 29 - i));
       final k =
           '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-      return DailyPlayback(date: d, minutes: dm[k] ?? 0, plays: 0);
+      return byDay[k] ?? DailyPlayback(date: d, minutes: 0, plays: 0);
     });
+  }
+
+  /// v2.0.152：统一到 watchEvents 的播放时段分布（每 2 小时一档，共 12 档）。
+  static List<int> _hourBucketsFromEvents(List<WatchEvent> events) {
+    final buckets = List<int>.filled(12, 0);
+    for (final e in events) {
+      final t = e.startAt;
+      if (t == null) continue;
+      buckets[t.hour ~/ 2]++;
+    }
+    return buckets;
   }
 
   @override
@@ -215,8 +232,6 @@ class _StatsPageState extends State<StatsPage> {
     // 数据范围走。以前一律用全库 items，一台服务器挂两个媒体库时这些数字
     // 永远是两库合计，用户看到的就是「两个媒体库的信息都显示了」。
     final stats = widget.state.scopedStats;
-    final playback = widget.state.playback;
-    final activity = widget.state.activity;
     final items = widget.state.scopedItems;
     final top = MediaQuery.of(context).padding.top;
     final hpad = wide ? 24.0 : 14.0;
@@ -268,64 +283,17 @@ class _StatsPageState extends State<StatsPage> {
       );
     }
 
-    // 常看作品：优先活动日志的条目级次数，其次 UserData.PlayCount
-    // v1.7.72：库列表没有的条目先反查服务器片名（activityItemNames），
-    // 仍查不到的显示「库外影片」（多半已从服务器删除），不再显示裸 Id
-    final itemById = {for (final e in items) e.id: e};
-    final resolvedNames = widget.state.activityItemNames;
     // v2.0.1：空态同时给出「日志匹配情况」与「APP 上报失败原因」
     final diag = [
       widget.state.activityDiag,
       widget.state.sessionDiag,
     ].where((e) => e.trim().isNotEmpty).join('；');
-    final topWatched = <(String, int)>[];
-    if (activity != null && activity.itemPlays.isNotEmpty) {
-      final entries = activity.itemPlays.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
-      for (final e in entries.take(5)) {
-        final nm = itemById[e.key]?.name ?? resolvedNames[e.key] ?? '库外影片（已删除）';
-        topWatched.add((nm, e.value));
-      }
-    } else {
-      final mostPlayed = items.where((e) => e.userPlayCount > 0).toList()
-        ..sort((a, b) => b.userPlayCount.compareTo(a.userPlayCount));
-      for (final e in mostPlayed.take(5)) {
-        topWatched.add((e.name, e.userPlayCount));
-      }
-      // v2.0.11：库列表 PlayCount 也全 0 时（部分服务器不带 UserData），
-      // 用「已看历史」的条目级 PlayCount 兜底（普通用户权限 100% 可用）
-      if (topWatched.isEmpty) {
-        final hist =
-            widget.state.playedHistory
-                .where((e) => e.userPlayCount > 0)
-                .toList()
-              ..sort((a, b) => b.userPlayCount.compareTo(a.userPlayCount));
-        for (final e in hist.take(5)) {
-          topWatched.add((e.name, e.userPlayCount));
-        }
-      }
-    }
 
-    // 时段：活动日志优先，其次已看历史的最后播放时间，再次本地
-    var hourBuckets = stats.hourBuckets;
-    if (activity != null) {
-      final ab = activity.hourBuckets;
-      if (ab.fold<int>(0, (a, b) => a + b) > 0) hourBuckets = ab;
-    } else {
-      // v2.0.11：活动日志不可用（部分服务器返回空）时，用「已看历史」
-      // 每条的 DatePlayed 小时分布近似（普通用户权限即可拿到）
-      final histHours = List<int>.filled(24, 0);
-      for (final e in widget.state.playedHistory) {
-        final t = e.lastPlayedAt;
-        if (t != null && t > 0)
-          histHours[DateTime.fromMillisecondsSinceEpoch(t).hour]++;
-      }
-      if (histHours.fold<int>(0, (a, b) => a + b) > 0) hourBuckets = histHours;
-    }
+    // v2.0.152：统一到 watchEvents 事件流口径——与日历、年报同源，
+    // 洞察页不再单独走活动日志 / 已看历史 / 本机三条解析路径。
+    final watchEvents = widget.state.watchEvents;
+    final hourBuckets = _hourBucketsFromEvents(watchEvents);
 
-    // v2.0.81 P2：卡片改成「延迟构造」描述，主列表用 ListView.builder。
-    // 原先 children: [...] 首帧就要把 12+ 张重型 Glass 卡片全部建好；
-    // 现在每项只在进入视口时才 build，平板双栏仍由 _tabletColumns 统一排布。
     final cells = <_StatCell>[
       // v2.0.124：标题行与 tab 已上提到 StatsPage 的固定 [_statsHeader]，
       // 两子页共用，这里只放滚动内容，切 tab 时 header 不再跳动。
@@ -337,7 +305,7 @@ class _StatsPageState extends State<StatsPage> {
       // v2.0.130：平板概览改为整行一张 4×2 卡（不再拆成两张半幅卡），配合
       // 内容限宽后每格有合理宽度；isCard:false 让它独占整行、不与别的卡并排。
       _StatCell(
-        (_) => _OverviewGrid(stats: stats, playback: playback, activity: activity),
+        (_) => _OverviewGrid(stats: stats, events: watchEvents),
         isCard: wide ? false : true,
       ),
       _StatCell((_) => const SizedBox(height: 10), spacer: true),
@@ -388,7 +356,12 @@ class _StatsPageState extends State<StatsPage> {
       // 只是这里全时段不过滤——三处天然满足「偏好影片≥年度≥月度」。
       _StatCell(
         (_) => _TopMovies(
-          movies: widget.state.topMoviesFromEvents(PosterWallCard.maxItems),
+          all: widget.state.topMoviesFromEvents(PosterWallCard.maxItems),
+          year: _topMoviesFor('${DateTime.now().year}-'),
+          month: _topMoviesFor(
+            '${DateTime.now().year}-'
+            '${DateTime.now().month.toString().padLeft(2, '0')}-',
+          ),
         ),
         isCard: false,
       ),
@@ -446,21 +419,12 @@ class _StatsPageState extends State<StatsPage> {
         (_) => _SectionCard(
           title: '每日观看时长（近 30 天）',
           badge: _SourceBadge(
-            text: playback != null
-                ? 'B 插件'
-                : (activity != null
-                      ? '活动日志'
-                      : (widget.state.playedHistory.isNotEmpty
-                            ? '已看历史近似'
-                            : '无数据')),
-            ab:
-                playback != null ||
-                activity != null ||
-                widget.state.playedHistory.isNotEmpty,
+            text: watchEvents.isEmpty ? '无数据' : '观看事件流',
+            ab: watchEvents.isNotEmpty,
           ),
           child: _DailyBars(
-            daily: _buildDaily(playback, activity, widget.state.playedHistory),
-            playsOverride: playback?.totalPlays ?? activity?.total,
+            daily: _buildDailyFromEvents(watchEvents),
+            playsOverride: watchEvents.isEmpty ? null : watchEvents.length,
             hint: diag,
           ),
         ),
@@ -471,20 +435,10 @@ class _StatsPageState extends State<StatsPage> {
         (_) => _SectionCard(
           title: '播放时段统计',
           badge: _SourceBadge(
-            text: activity != null
-                ? '活动日志'
-                : (widget.state.playedHistory.isNotEmpty ? '已看历史近似' : '本地近似'),
+            text: watchEvents.isEmpty ? '无数据' : '观看事件流',
+            ab: watchEvents.isNotEmpty,
           ),
           child: _HourBars(buckets: hourBuckets, hint: diag),
-        ),
-        isCard: true,
-      ),
-      _StatCell((_) => const SizedBox(height: 10), spacer: true),
-      _StatCell(
-        (_) => _SectionCard(
-          title: '最常看作品 Top',
-          badge: _SourceBadge(text: activity != null ? '活动日志' : '播放次数'),
-          child: _TopItems(entries: topWatched, hint: diag),
         ),
         isCard: true,
       ),
@@ -559,6 +513,33 @@ class _StatsPageState extends State<StatsPage> {
       ],
     );
   }
+}
+
+/// v2.0.152：洞察页海报墙的时间窗口——全部 / 本年 / 本月。
+/// 年报保留独立的年度快照（用于分享），此处负责日常交互查看。
+enum _PosterWindow { all, year, month }
+
+extension _PosterWindowX on _PosterWindow {
+  String get label => switch (this) {
+        _PosterWindow.all => '全部',
+        _PosterWindow.year => '本年',
+        _PosterWindow.month => '本月',
+      };
+
+  String get rangeLabel {
+    final now = DateTime.now();
+    return switch (this) {
+      _PosterWindow.all => '全时段',
+      _PosterWindow.year => '${now.year} 年',
+      _PosterWindow.month => '${now.year} 年 ${now.month} 月',
+    };
+  }
+
+  String get fileName => switch (this) {
+        _PosterWindow.all => 'camby-偏好影片-全部.png',
+        _PosterWindow.year => 'camby-偏好影片-本年.png',
+        _PosterWindow.month => 'camby-偏好影片-本月.png',
+      };
 }
 
 /// v2.0.81 P2：统计页列表单元的「延迟构造」描述。
@@ -928,30 +909,22 @@ class _SectionCard extends StatelessWidget {
 class _OverviewGrid extends StatelessWidget {
   const _OverviewGrid({
     required this.stats,
-    required this.playback,
-    required this.activity,
+    required this.events,
   });
   final LibraryStats stats;
-  final PlaybackReport? playback;
-  final ActivitySummary? activity;
+  /// v2.0.152：真实观看时长 / 次数统一取事件流，与日历、年报同源。
+  final List<WatchEvent> events;
 
   static const _cardH = 58.0;
 
   @override
   Widget build(BuildContext context) {
-    final p = playback;
-    // 三级兜底：插件 → 活动日志配对时长 → 已看内容总时长
-    final hours =
-        p?.totalHours ??
-        ((activity != null && activity!.totalMinutes > 0)
-            ? activity!.totalHours
-            : (stats.watchedHours > 0 ? stats.watchedHours.toDouble() : null));
+    final totalMinutes = events.fold<double>(0, (a, e) => a + e.minutes);
+    final hours = totalMinutes > 0 ? totalMinutes / 60 : null;
     final realHours = hours == null
         ? '—'
         : '${hours.toStringAsFixed(hours >= 10 ? 0 : 1)}h';
-    final fromReal =
-        p != null || (activity != null && activity!.totalMinutes > 0);
-    final plays = p?.totalPlays ?? activity?.total;
+    final plays = events.isEmpty ? null : events.length;
     final realPlays = plays == null ? '—' : '$plays';
 
     final rows = <List<(String, String, Color)>>[
@@ -967,7 +940,7 @@ class _OverviewGrid extends StatelessWidget {
           realHours,
           hours == null
               ? AppColors.muted
-              : (fromReal ? AppColors.cyan : AppColors.ink),
+              : AppColors.cyan,
         ),
         ('真实播放次数', realPlays, plays == null ? AppColors.muted : AppColors.cyan),
         ('已看', '${stats.watchedCount}', AppColors.ink),
@@ -1508,10 +1481,17 @@ class _TopPeople extends StatelessWidget {
 /// （全时段、不过滤类型），三处天然满足「偏好影片≥年度≥月度」。不再使用
 /// 本机次数 / 服务器 PlayCount，故移除「同步次数」按钮。
 class _TopMovies extends StatefulWidget {
-  const _TopMovies({required this.movies});
+  const _TopMovies({
+    required this.all,
+    required this.year,
+    required this.month,
+  });
 
-  /// 每项：item(MediaItem? 可为 null) / name(兜底片名) / count(观看次数)。
-  final List<Map<String, dynamic>> movies;
+  /// v2.0.152：三份榜单口径完全一致（watchEvents，排除预告片、剔除库外影片），
+  /// 只是时间窗口不同；切换时只在本地三份结果间切，不重新拉服务器。
+  final List<Map<String, dynamic>> all;
+  final List<Map<String, dynamic>> year;
+  final List<Map<String, dynamic>> month;
 
   @override
   State<_TopMovies> createState() => _TopMoviesState();
@@ -1520,6 +1500,13 @@ class _TopMovies extends StatefulWidget {
 class _TopMoviesState extends State<_TopMovies> {
   final GlobalKey _shareKey = GlobalKey();
   bool _sharing = false;
+  _PosterWindow _window = _PosterWindow.all;
+
+  List<Map<String, dynamic>> get _movies => switch (_window) {
+        _PosterWindow.all => widget.all,
+        _PosterWindow.year => widget.year,
+        _PosterWindow.month => widget.month,
+      };
 
   Future<void> _share() async {
     if (_sharing) return;
@@ -1527,26 +1514,68 @@ class _TopMoviesState extends State<_TopMovies> {
     await sharePosterWallImage(
       context,
       boundaryKey: _shareKey,
-      fileName: 'camby-偏好影片-top12.png',
-      subject: '我的偏好影片 TOP 12',
+      fileName: _window.fileName,
+      subject: '我的偏好影片 TOP 12 · ${_window.rangeLabel}',
     );
     if (mounted) setState(() => _sharing = false);
   }
 
+  /// 紧凑三档切换：全部 / 本年 / 本月，与标题行、样式开关、分享按钮分层。
+  Widget _windowSwitch() {
+    return Row(
+      children: [
+        for (final w in _PosterWindow.values) ...[
+          Expanded(
+            child: LiquidPress(
+              onTap: () => setState(() => _window = w),
+              radius: 9,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  color: _window == w
+                      ? AppColors.primary.withValues(alpha: 0.16)
+                      : AppColors.w.withValues(alpha: 0.04),
+                  border: Border.all(
+                    color: _window == w
+                        ? AppColors.primary.withValues(alpha: 0.45)
+                        : AppColors.w.withValues(alpha: 0.08),
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    w.label,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: _window == w ? AppColors.accent : AppColors.muted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (w != _PosterWindow.month) const SizedBox(width: 6),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (widget.movies.isEmpty) {
+    final movies = _movies;
+    if (movies.isEmpty) {
       return _SectionCard(
         title: '偏好影片',
-        badge: const _SourceBadge(text: '全时段次数·时长'),
+        badge: _SourceBadge(text: '${_window.rangeLabel}次数·时长'),
         child: _statsEmpty(
           context,
-          '暂无观看记录（观看事件流还是空的；用同一账号在任意设备/官方客户端看过的影片都会按次数出现在这里）',
+          '该时间窗口暂无观看记录（观看事件流为空；用同一账号在任意设备/官方客户端看过的影片都会按次数出现在这里）',
         ),
       );
     }
     final items = <PosterWallItem>[
-      for (final m in widget.movies.take(PosterWallCard.maxItems))
+      for (final m in movies.take(PosterWallCard.maxItems))
         PosterWallItem(
           name: (m['name'] as String?) ?? (m['item'] as MediaItem?)?.name ?? '库外影片',
           posterUrl: (m['item'] as MediaItem?)?.posterUrlFor(320) ??
@@ -1584,12 +1613,14 @@ class _TopMoviesState extends State<_TopMovies> {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          _windowSwitch(),
           const SizedBox(height: 10),
-          // v2.0.133：公共整行区块（大屏限宽居中 + 截图边界），与月报同款。
+          // v2.0.133：公共整行区块（大屏限宽居中 + 截图边界），与年报同款。
           PosterWallSection(
             boundaryKey: _shareKey,
-            title: '偏好影片 TOP 12',
-            subtitle: '全时段 · 次数为主时长为辅 · 前 12 部',
+            title: '${_window.rangeLabel}偏好影片 TOP 12',
+            subtitle: '${_window.rangeLabel} · 次数为主时长为辅 · 前 12 部',
             icon: Icons.star_rounded,
             items: items,
             emptyText: '暂无观看记录',
@@ -1599,71 +1630,6 @@ class _TopMoviesState extends State<_TopMovies> {
     );
   }
 }
-/// 最常看作品 Top（活动日志条目级 / PlayCount）
-class _TopItems extends StatelessWidget {
-  const _TopItems({required this.entries, this.hint = ''});
-  final List<(String, int)> entries;
-  final String hint;
-
-  @override
-  Widget build(BuildContext context) {
-    if (entries.isEmpty) {
-      final suffix = hint.isEmpty ? '' : '（$hint）';
-      return _statsEmpty(context, '暂无播放记录（服务端活动日志里没有本账号的播放$suffix）');
-    }
-    return Column(
-      children: entries.map((e) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: AppColors.ctaGradient,
-                  border: Border.all(
-                    color: AppColors.w.withValues(alpha: 0.22),
-                    width: 1,
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    e.$1.isNotEmpty ? e.$1[0] : '?',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  e.$1,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '${e.$2} 次',
-                style: TextStyle(fontSize: 9.5, color: AppColors.muted),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
-}
-
 /// 续看未完成清单
 class _ContinueList extends StatelessWidget {
   const _ContinueList({required this.items});

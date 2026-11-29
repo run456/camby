@@ -863,8 +863,8 @@ void main() {
         page.contains('enum StatsMode { calendar, insight, year }'),
         isTrue,
       );
-      // v2.0.133：海报墙走公共整行区块（内部含 RepaintBoundary）
-      expect(page.contains('PosterWallSection('), isTrue);
+      // v2.0.152：日历页只保留时间线，海报墙移到洞察页
+      expect(page.contains('PosterWallSection('), isFalse);
       final card = src('lib/widgets/poster_wall_card.dart');
       expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
       expect(card.contains('SharePlus.instance.share('), isTrue);
@@ -938,10 +938,10 @@ void main() {
       expect(yr.contains('class YearReportView'), isTrue);
       expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
       // 海报墙：观看次数降序 Top12（4×3）
-      expect(cal.contains('counts[b]!.compareTo(counts[a]!)'), isTrue);
-      expect(cal.contains('for (final id in topIds.take(PosterWallCard.maxItems))'), isTrue);
+      expect(stats.contains('ranked = agg.counts.entries.toList()'), isTrue);
+      expect(stats.contains('ranked.take(PosterWallCard.maxItems)'), isTrue);
       expect(yr.contains('for (final e in ranked.take(PosterWallCard.maxItems))'), isTrue);
-      // 三处共用同一张卡：高清请求 / 原图磁盘缓存 / 深色底 / 品牌落款
+      // 洞察页与年报共用同一张卡：高清请求 / 原图磁盘缓存 / 深色底 / 品牌落款
       expect(card.contains('posterUrlAtWidth(item.posterUrl, 1200)'), isTrue);
       expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);
       expect(card.contains('fullResDiskCache: true'), isTrue);
@@ -951,16 +951,16 @@ void main() {
       expect(stats.contains('_share(singleIndex: i)'), isFalse);
     });
 
-    test('v2.0.133：三处 4×3 通栏 + 年报背景统一 + 深色分享图/问号口径', () {
+    test('v2.0.152：洞察/年报两处 4×3 通栏 + 年报背景统一 + 深色分享图/问号口径', () {
       final stats = src('lib/pages/stats_page.dart');
       final cal = src('lib/pages/watch_calendar_page.dart');
       final yr = src('lib/pages/year_report_page.dart');
       final card = src('lib/widgets/poster_wall_card.dart');
       final help = src('lib/widgets/explain_button.dart');
       // ① 三处统一 4×3=12 部 / 筛选栏通栏 / 三 tab 同宽（去掉双层 padding）
-      expect(cal.contains('for (final id in topIds.take(PosterWallCard.maxItems))'), isTrue);
+      expect(stats.contains('ranked.take(PosterWallCard.maxItems)'), isTrue);
       expect(yr.contains('for (final e in ranked.take(PosterWallCard.maxItems))'), isTrue);
-      expect(stats.contains('widget.movies.take(PosterWallCard.maxItems)'), isTrue);
+      expect(stats.contains('movies.take(PosterWallCard.maxItems)'), isTrue);
       expect(card.contains('static const int columns = 4;'), isTrue);
       expect(card.contains('static const int rows = 3;'), isTrue);
       expect(cal.contains('_scopeChip(fullWidth: true)'), isTrue);
@@ -982,7 +982,8 @@ void main() {
       expect(yr.contains('margin: const EdgeInsets.symmetric(horizontal: 3),'),
           isTrue);
       // ⑥ 月报 / 年报标题行的问号口径弹窗（复用 showAppDialog）
-      expect(cal.contains('kMonthlyExplain'), isTrue);
+      // v2.0.152：月报口径常量保留在说明组件，日历页不再展示海报墙
+      expect(help.contains('kMonthlyExplain'), isTrue);
       expect(yr.contains('kYearTopExplain'), isTrue);
       expect(help.contains('class ExplainButton'), isTrue);
       expect(help.contains('showAppDialog<void>'), isTrue);
@@ -1007,8 +1008,8 @@ void main() {
           isTrue);
       expect(card.contains('if (screenW < kPosterWallTabletBreakpoint) return card;'),
           isTrue, reason: '仅平板限宽，手机端不限制仍通栏铺满');
-      // ② 三处都改用 PosterWallSection，替换手写 RepaintBoundary+Card
-      expect(cal.contains('PosterWallSection('), isTrue);
+      // ② 洞察页与年报改用 PosterWallSection，日历页不再放海报墙
+      expect(cal.contains('PosterWallSection('), isFalse);
       expect(stats.contains('PosterWallSection('), isTrue);
       expect(yr.contains('PosterWallSection('), isTrue);
       // ③ 平板分栏：偏好影片整行；概览/海报墙整行（去掉旧 6:6 配对）
@@ -1020,8 +1021,7 @@ void main() {
           isFalse);
       // ④ v2.0.143：三处角标次数叠加时长（watchBadge），口径统一
       expect(card.contains('角标文字由调用方决定'), isTrue);
-      expect(cal.contains('watchBadge(counts[e.itemId] ?? 0, minutesByItem[e.itemId] ?? 0)'), isTrue);
-      expect(stats.contains("badge: watchBadge("), isTrue);
+      expect(stats.contains('badge: watchBadge('), isTrue);
       expect(yr.contains('badge: watchBadge(count, minutes)'), isTrue);
       // ⑤ 口径文案同步：角标说明改为次数+时长
       expect(help.contains('角标看次数+时长'), isTrue);
@@ -1047,13 +1047,13 @@ void main() {
     });
 
     test('版本与文档同步到 v2.0.107', () {
-      expect(src('pubspec.yaml').contains('version: 2.0.151+351'), isTrue);
-      expect(src('README.md').contains('v2.0.151 (351)'), isTrue);
-      expect(src('CHANGELOG.md').contains('v2.0.151 (351)'), isTrue);
+      expect(src('pubspec.yaml').contains('version: 2.0.152+352'), isTrue);
+      expect(src('README.md').contains('v2.0.152 (352)'), isTrue);
+      expect(src('CHANGELOG.md').contains('v2.0.152 (352)'), isTrue);
       expect(src('VERIFICATION.md').contains('§100'), isTrue);
       expect(src('VERIFICATION.md').contains('§109'), isTrue);
       expect(
-        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.151 "),
+        src('lib/dlna/dlna_protocol.dart').contains("'Camby/2.0.152 "),
         isTrue,
       );
     });

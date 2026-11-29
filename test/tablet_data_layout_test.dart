@@ -102,7 +102,7 @@ void main() {
       expect(s.contains('kFloatingNavInset'), isTrue);
     });
 
-    test('watch_calendar_page：v2.0.151 三列等高 + 海报墙整行 + 筛选栏通栏', () {
+    test('watch_calendar_page：v2.0.152 三列等高 + 无海报墙 + 筛选栏通栏', () {
       final s = File('lib/pages/watch_calendar_page.dart').readAsStringSync();
       expect(
         s.contains('tripleColumnRow(context, calendarCard, dayCard, summaryCard)'),
@@ -111,14 +111,14 @@ void main() {
       // v2.0.133：概览与海报墙不再 6:6 配对，各自独占整行（消除概览下方留白）
       expect(s.contains('proportionalRow(context, summaryCard, posterCard,'), isFalse);
       expect(s.contains('\n        summaryCard,\n'), isTrue);
-      expect(s.contains('\n        posterCard,\n'), isTrue);
+      expect(s.contains('posterCard'), isFalse);
       expect(s.contains('_scopeChip(fullWidth: wide)'), isTrue,
           reason: '平板库筛选栏通栏，与日历卡同宽');
       expect(s.contains('kTabletContentMaxWidth'), isTrue);
       expect(s.contains('kFloatingNavInset'), isTrue);
-      // 海报墙走公共整行区块（含 RepaintBoundary + 大屏限宽居中）
-      expect(s.contains('PosterWallSection('), isTrue);
-      // v2.0.132：海报渲染/分享实现抽到公共卡片，三处共用
+      // v2.0.152：日历页只保留时间线，海报墙移到洞察页
+      expect(s.contains('PosterWallSection('), isFalse);
+      // v2.0.152：公共卡片由洞察页 / 年报两处共用
       final card = File('lib/widgets/poster_wall_card.dart').readAsStringSync();
       expect(card.contains('toImage(pixelRatio: 3.0)'), isTrue);
       expect(card.contains('memWidth: decodeWidthForColumns(cols)'), isTrue);

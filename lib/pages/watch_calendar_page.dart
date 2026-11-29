@@ -7,11 +7,9 @@ import '../theme.dart';
 import '../watch_history.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/empty_state.dart';
-import '../widgets/explain_button.dart';
 import '../widgets/glass_toast.dart';
 import '../widgets/haptics.dart';
 import '../widgets/liquid_press.dart';
-import '../widgets/poster_wall_card.dart';
 import '../widgets/tablet_row.dart';
 
 /// v2.0.145：「每日·看了什么」从「一部一行」改为横向观影胶片。
@@ -164,7 +162,6 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
   late DateTime _month;
   DateTime? _selected;
   bool _busy = false;
-  final GlobalKey _shareKey = GlobalKey();
 
   @override
   void initState() {
@@ -199,16 +196,6 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
     showToast(context, n > 0 ? '已回填 $n 条历史观看（按片长估算）' : '没有可回填的历史观看记录');
   }
 
-  /// 把「本月海报墙」这张已经挂在屏幕上的卡片直接截成 PNG 分享。
-  /// v2.0.132：分享逻辑与卡片样式一起收敛到公共组件，三处完全一致。
-  Future<void> _sharePosterWall(MonthSummary sum) => sharePosterWallImage(
-        context,
-        boundaryKey: _shareKey,
-        fileName:
-            'camby-${sum.year}-${sum.month.toString().padLeft(2, '0')}-月报.png',
-        subject: '${sum.year} 年 ${sum.month} 月 · 我的观影月报',
-      );
-
   @override
   Widget build(BuildContext context) {
     final wide = context.isTablet;
@@ -223,8 +210,6 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
     final calendarCard = _calendarCard(cal);
     final summaryCard = _summaryCard(sum);
     final dayCard = _dayCard(cal);
-    // v2.0.141：海报墙次数榜排除预告片，日历/概览仍用全量事件。
-    final posterCard = _posterWall(widget.state.countableWatchEvents, sum);
 
     final sections = <Widget>[
       if (widget.header != null) ...[
@@ -245,19 +230,13 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
       if (wide) ...[
         // v2.0.151 平板重排：月历 / 当日详情 / 月度概览三列等高并排，
         // 一屏同时看三块信息；三卡经 tripleColumnRow 等高拉伸、底部对齐。
-        // 本月海报墙内容高度随 6×2 / 3×4 变化太大，仍独占整行限宽居中。
         tripleColumnRow(context, calendarCard, dayCard, summaryCard),
-        const SizedBox(height: 12),
-        posterCard,
-        const SizedBox(height: 12),
       ] else ...[
         calendarCard,
         const SizedBox(height: 12),
         summaryCard,
         const SizedBox(height: 12),
         dayCard,
-        const SizedBox(height: 12),
-        posterCard,
       ],
       const SizedBox(height: 12),
       _footnote(),
@@ -742,106 +721,6 @@ class _WatchCalendarViewState extends State<WatchCalendarView> {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (_) => _DayAllSheet(groups: groups),
-    );
-  }
-
-  Widget _posterWall(List<WatchEvent> events, MonthSummary sum) {
-    // v2.0.144：先剔除库外影片（媒体库里找不到条目的事件），不占 12 格。
-    final libraryIds = {for (final e in widget.state.items) e.id};
-    events = events.where((e) => libraryIds.contains(e.itemId)).toList(growable: false);
-    final prefix =
-        '${sum.year.toString().padLeft(4, '0')}-${sum.month.toString().padLeft(2, '0')}-';
-    // 角标要显示「本月这部片一共看了多久」，不是海报恰好取到的那一条事件
-    // 的时长。先在完整月事件上按 itemId 聚合，再挑海报 —— 否则取满 12 张就
-    // break，同一部片后续几次观看会被漏算。
-    final totals = aggregateMonthWatchMinutes(events, prefix);
-    final minutesByItem = totals.minutes;
-
-    // v2.0.132：三处海报墙统一为 4×3 = 12 部，仍是「本月观看次数最多」的前 12 部
-    // （用户确认口径）。每个 WatchEvent 是一次 Start/Stop 配对会话 = 看一次，
-    // 按 itemId 统计当月会话数降序取前 12；每部保留起播最近的一次作海报代表。
-    // 次数相同按聚合时长降序，时长相同按 itemId 稳定排序，避免抖动。
-    final counts = <String, int>{};
-    final representative = <String, WatchEvent>{};
-    for (final e in events) {
-      if (!e.date.startsWith(prefix)) continue;
-      counts[e.itemId] = (counts[e.itemId] ?? 0) + 1;
-      final prev = representative[e.itemId];
-      if (prev == null ||
-          (e.startAt?.millisecondsSinceEpoch ?? 0) >
-              (prev.startAt?.millisecondsSinceEpoch ?? 0)) {
-        representative[e.itemId] = e;
-      }
-    }
-    final topIds = counts.keys.toList()..sort((a, b) {
-      final c = counts[b]!.compareTo(counts[a]!);
-      if (c != 0) return c;
-      final m = (minutesByItem[b] ?? 0).compareTo(minutesByItem[a] ?? 0);
-      if (m != 0) return m;
-      return a.compareTo(b);
-    });
-    final posters = <WatchEvent>[
-      for (final id in topIds.take(PosterWallCard.maxItems)) representative[id]!,
-    ];
-    // v2.0.133：三处海报墙角标统一为观看次数（用户确认）。月报此前显示
-    // 本月累计时长，现按当月 Start/Stop 会话数（counts，已按 itemId 聚合）显示。
-    final items = [
-      for (final e in posters)
-        PosterWallItem(
-          name: e.name,
-          posterUrl: e.posterUrl,
-          // v2.0.143：次数为主、角标叠加本月累计时长。
-          badge: watchBadge(counts[e.itemId] ?? 0, minutesByItem[e.itemId] ?? 0),
-        ),
-    ];
-
-    return Glass(
-      radius: 18,
-      blur: 20,
-      tint: 0.08,
-      padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Text(
-                '本月海报墙',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(width: 5),
-              const ExplainButton(
-                title: '本月海报墙 · 统计口径',
-                message: kMonthlyExplain,
-              ),
-              const Spacer(),
-              const PosterWallStyleSwitch(),
-              const SizedBox(width: 6),
-              PosterWallShareButton(
-                label: '分享月报',
-                onTap: () => _sharePosterWall(sum),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // v2.0.133：用公共整行区块（通栏 + 大屏限宽居中 + 截图边界）；
-          // 按钮在卡片上方，点得到时它已绘制。限宽在边界外层，分享图无留白。
-          PosterWallSection(
-            boundaryKey: _shareKey,
-            title: '${sum.year} 年 ${sum.month} 月 · 观影月报',
-            subtitle: '${(sum.minutes / 60).toStringAsFixed(1)} 小时 · '
-                '${sum.activeDays} 天 · ${sum.titles} 部作品 · '
-                '${monthBadgeLabel(sum.badge, streak: sum.bestStreak)}',
-            items: items,
-            emptyText: '这个月还没有观影记录',
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '分享图按当前海报墙生成；海报来自媒体库，未缓存时会显示占位色块。点标题旁 ? 看统计口径。',
-            style: TextStyle(fontSize: 9.5, color: AppColors.muted),
-          ),
-        ],
-      ),
     );
   }
 

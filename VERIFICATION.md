@@ -4995,3 +4995,25 @@ UI 只剩 `GIF 导出失败` 一句 toast。
 - 全量 `flutter test --concurrency=1`：**1043/1043 通过**（较 v2.0.150 多 1 个，因新增三列组件用例）。三处页面 UI 改动不在 golden 覆盖范围内，无需重录。
 - Release arm64 构建成功；aapt 校验 `versionCode=351 / versionName=2.0.151`（minSdk 28 / targetSdk 36 / 仅 arm64-v8a）。
 - APK 产物：`/workspace/release/camby-2.0.151-release-arm64.apk`（66 MB，sha256 `f38a46deeaa7e1c933bf36393acd14a6d16a41ef09d29e28357a4bc94390a101`）。
+
+## §162 v2.0.152（三 tab 按职责重划 · 消除功能与数据重复）
+
+**用户反馈**：总感觉数据页三个 tab 功能重复、数据重复，要求检查根因并给出解决方式；确认采用「按职责重划 + 海报墙只留洞察页和年报」后开始编码。
+
+**根因**：
+1. 三个 tab 没有职责边界，都在做完整仪表盘——海报墙三处同构（公共组件 / 样式开关 / 分享按钮 / 角标完全一致）、KPI 三页轮播。
+2. 同一指标两套数据源：洞察页的 `scopedStats`（`LibraryStats.compute` 基于 `userPlayed`/`userPlayCount`）+ `activity.itemPlays`（活动日志原始 Start 计数）；日历/年报的 `watchEvents`（Start→Stop 时间线配对）。两条解析路径独立，数字结构性对不上。
+3. 卡片级重复：年报「观影构成」四项（电影/剧集/最热月/观影天数）与 hero 完全重复；洞察页「最常看作品 Top」与「偏好影片海报墙」是同一个观看次数榜的两种形式，且一个含预告片一个不含。
+
+**修复**：
+- `lib/pages/watch_calendar_page.dart`：移除 `_posterWall` / `_sharePosterWall` / `_shareKey` 及全部海报墙引用，日历页只保留时间线（月历 / 当日胶片 / 月度概览三列等高）。
+- `lib/pages/stats_page.dart`：海报墙新增 `全部 / 本年 / 本月` 三档时间窗口（`_PosterWindow`），三份榜单一次算好本地切换、分享图标题与文件名随窗口变化；删除「最常看作品 Top」文字榜；新增 `_topMoviesFor(prefix)` 复用 `aggregateWatchStats` 按年/月前缀聚合，口径与全时段榜一致；概览、每日时长、时段分布统一到 `watchEvents`（新增 `_buildDailyFromEvents` / `_hourBucketsFromEvents`）；`LibraryStats` 只保留库快照指标。
+- `lib/pages/year_report_page.dart`：删除与 hero 重复的「观影构成」卡，平板恢复 `equalHeightRow` 两列等高（热力 / 成就），hero 与年度海报墙仍整行。
+- 海报墙由 3 处降到 2 处（洞察页可切时间窗 + 年报年度快照）；共用样式开关、分享图、统计口径、手机布局、平板限宽不变。
+
+**验证**：
+- `flutter analyze`：**0 error / 0 warning**（263 条存量 info 不变，较 v2.0.151 少 1 条——清理了日历页无用 import）。
+- `flutter test --concurrency=1`：**1043/1043 通过**（11 处「三处海报墙」源码守卫已改为两处结构）。
+- 全量测试期间 `online_subtitle_test.dart` 曾出现一次历史偶发 `did not complete`，单文件 18/18 通过，重跑全量恢复通过。
+- Release arm64 构建成功，aapt 校验：`versionCode=352 / versionName=2.0.152`，`minSdk 28 / targetSdk 36 / arm64-v8a`。
+- APK 产物：`/workspace/release/camby-2.0.152-release-arm64.apk`（66 MB，sha256 `383ecd714080122cb7d9df9d92970902d25be6113617e9a66c66f612f3fe8cdd`）。

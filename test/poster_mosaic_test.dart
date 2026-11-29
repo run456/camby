@@ -168,16 +168,17 @@ void main() {
       }
     });
 
-    test('三处海报墙都带样式开关，且不再传 minutes', () {
+    test('洞察页与年报海报墙都带样式开关，日历不再放海报墙', () {
       final stats = src('lib/pages/stats_page.dart');
       final calendar = src('lib/pages/watch_calendar_page.dart');
       final year = src('lib/pages/year_report_page.dart');
-      for (final s in [stats, calendar, year]) {
+      for (final s in [stats, year]) {
         expect(s.contains('PosterWallStyleSwitch('), isTrue);
         final start = s.indexOf('PosterWallItem(');
         expect(start, greaterThanOrEqualTo(0));
         expect(constructorAt(s, start).contains('minutes:'), isFalse);
       }
+      expect(calendar.contains('PosterWallStyleSwitch('), isFalse);
     });
 
     test('启动时加载样式开关，只有一次', () {

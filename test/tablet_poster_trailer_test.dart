@@ -75,13 +75,15 @@ void main() {
       expect(s.contains('List<WatchEvent> get watchEvents'), isTrue);
     });
 
-    test('月报海报墙用 countableWatchEvents，日历仍用 watchEvents', () {
-      final s = src('lib/pages/watch_calendar_page.dart');
-      expect(s.contains('_posterWall(widget.state.countableWatchEvents, sum)'),
-          isTrue);
+    test('洞察页海报墙用 countableWatchEvents，日历概览仍用 watchEvents', () {
+      final s = src('lib/pages/stats_page.dart');
+      expect(s.contains('widget.state.countableWatchEvents'), isTrue);
+      expect(s.contains('aggregateWatchStats(inLibrary, prefix)'), isTrue);
+      final calSrc = src('lib/pages/watch_calendar_page.dart');
+      expect(calSrc.contains('PosterWallSection('), isFalse);
       // 概览/日历仍从全量 watchEvents 构建
-      expect(s.contains('final events = widget.state.watchEvents;'), isTrue);
-      expect(s.contains('final cal = WatchCalendar(events);'), isTrue);
+      expect(calSrc.contains('final events = widget.state.watchEvents;'), isTrue);
+      expect(calSrc.contains('final cal = WatchCalendar(events);'), isTrue);
     });
 
     test('年报年度偏好用 countableWatchEvents，概览仍用全量', () {
@@ -94,6 +96,6 @@ void main() {
   });
 
   test('版本号', () {
-    expect(kClientVersion, '2.0.151');
+    expect(kClientVersion, '2.0.152');
   });
 }
